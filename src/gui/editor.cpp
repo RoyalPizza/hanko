@@ -27,6 +27,10 @@ constexpr float TYPING_WIDTH = 260.0f;
 constexpr float GHOST_ALPHA = 0.6f;
 constexpr float PROPERTIES_WIDTH = 360.0f;
 constexpr float PROPERTIES_MARGIN = 40.0f;
+constexpr size_t SHORT_NAME_START = 12; // characters kept before "..." in a shortened name
+constexpr size_t SHORT_NAME_END = 9;    // and after it (the end often tells files apart)
+constexpr unsigned char UTF8_CONTINUATION_MASK = 0xC0; // a continuation byte is 10xxxxxx
+constexpr unsigned char UTF8_CONTINUATION = 0x80;
 constexpr float HANDLE_SIZE = 7.0f;       // pixels, at 100% display scale
 constexpr float HANDLE_HIT_MARGIN = 2.0f; // pixels around a handle that still count as on it
 constexpr ImU32 HANDLE_FILL = IM_COL32(255, 255, 255, 255);
@@ -67,6 +71,7 @@ static bool handle_point(const DocumentTab& tab, Handle handle, double& x, doubl
 static void begin_resize(DocumentTab& tab, Handle handle);
 static void apply_resize(DocumentTab& tab, Tools& tools, double x, double y);
 static void set_new_markup_shape(EditorMarkup& entry, const Markup& shape);
+static void mouse_on_page(const DocumentTab& tab, size_t page, double& x, double& y);
 static ImGuiMouseCursor handle_cursor(Handle handle);
 static void handle_mouse(DocumentTab& tab, Tools& tools, int hovered);
 static void handle_keys(DocumentTab& tab);
@@ -76,6 +81,8 @@ static void draw_context_menu(DocumentTab& tab, Tools& tools);
 static void clear_selection(DocumentTab& tab);
 static bool any_selected_editable(const DocumentTab& tab);
 static std::string text_value(PdfDocument& document, const PdfObject& object, const char* key);
+static std::string file_name(const std::string& path);
+static std::string shorten_name(const std::string& name);
 
 bool editor_open(DocumentTab& tab, const std::string& path)
 {
@@ -111,11 +118,20 @@ void editor_close(DocumentTab& tab)
     tab.resize_start.clear();
 }
 
+std::string editor_file_name(const DocumentTab& tab)
+{
+    return file_name(tab.viewer.path);
+}
+
 std::string editor_title(const DocumentTab& tab)
 {
-    const std::string& path = tab.viewer.path;
-    size_t slash = path.find_last_of("\\/");
-    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    std::string name = file_name(tab.viewer.path);
+    return tab.dirty ? name + " *" : name;
+}
+
+std::string editor_short_title(const DocumentTab& tab)
+{
+    std::string name = shorten_name(file_name(tab.viewer.path));
     return tab.dirty ? name + " *" : name;
 }
 
@@ -209,7 +225,7 @@ bool editor_save(DocumentTab& tab, const std::string& path)
                 Markup placed = markup.markup;
                 placed.x = markup.x + markup.move_x;
                 placed.y = markup.y + markup.move_y;
-                if (moved)
+                if (moved || markup.reshaped)
                 {
                     placed.modified = now;
                 }
@@ -842,8 +858,21 @@ static void set_new_markup_shape(EditorMarkup& entry, const Markup& shape)
     entry.y = shape.y;
     entry.width = shape.width;
     entry.height = shape.height;
+    entry.reshaped = true;
     entry.texture_dpi = 0.0;
     entry.texture_failed = false;
+}
+
+// The mouse in display points of the page (it may be outside the page).
+static void mouse_on_page(const DocumentTab& tab, size_t page, double& x, double& y)
+{
+    float corner_x = 0.0f;
+    float corner_y = 0.0f;
+    viewer_page_corner(tab.viewer, page, corner_x, corner_y);
+    double scale = viewer_pixels_per_point(tab.viewer);
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    x = (mouse.x - corner_x) / scale;
+    y = (mouse.y - corner_y) / scale;
 }
 
 static ImGuiMouseCursor handle_cursor(Handle handle)
@@ -880,10 +909,17 @@ static void handle_mouse(DocumentTab& tab, Tools& tools, int hovered)
     // Ctrl+click changes the selection, even on a handle.
     Handle handle = in_pages && !io.KeyCtrl ? handle_under_mouse(tab) : Handle::NONE;
 
+    double handle_x = 0.0;
+    double handle_y = 0.0;
     if (handle != Handle::NONE && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-        handle_point(tab, handle, tab.resize_from_x, tab.resize_from_y))
+        handle_point(tab, handle, handle_x, handle_y))
     {
         begin_resize(tab, handle);
+        double mouse_x = 0.0;
+        double mouse_y = 0.0;
+        mouse_on_page(tab, tab.resize_page, mouse_x, mouse_y);
+        tab.resize_offset_x = handle_x - mouse_x;
+        tab.resize_offset_y = handle_y - mouse_y;
     }
     else if (in_pages && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
     {
@@ -923,10 +959,11 @@ static void handle_mouse(DocumentTab& tab, Tools& tools, int hovered)
         }
         else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
         {
-            ImVec2 total = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
-            double scale = viewer_pixels_per_point(tab.viewer);
-            apply_resize(tab, tools, tab.resize_from_x + total.x / scale,
-                         tab.resize_from_y + total.y / scale);
+            // In display points, so zooming or scrolling during the drag doesn't upset it.
+            double mouse_x = 0.0;
+            double mouse_y = 0.0;
+            mouse_on_page(tab, tab.resize_page, mouse_x, mouse_y);
+            apply_resize(tab, tools, mouse_x + tab.resize_offset_x, mouse_y + tab.resize_offset_y);
         }
     }
 
@@ -1541,4 +1578,29 @@ void editor_finish_input(DocumentTab& tab, Tools& tools)
     finish_typing(tab, tools);
     tab.drawing = false;
     tab.drawing_points.clear();
+}
+
+static std::string file_name(const std::string& path)
+{
+    size_t slash = path.find_last_of("\\/");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// Keeps the first and last few characters (UTF-8 aware) of a long name, with "..." between.
+static std::string shorten_name(const std::string& name)
+{
+    std::vector<size_t> starts; // byte offset of each character
+    for (size_t i = 0; i < name.size(); i++)
+    {
+        if (((unsigned char)name[i] & UTF8_CONTINUATION_MASK) != UTF8_CONTINUATION)
+        {
+            starts.push_back(i);
+        }
+    }
+    if (starts.size() <= SHORT_NAME_START + SHORT_NAME_END + 3)
+    {
+        return name;
+    }
+    return name.substr(0, starts[SHORT_NAME_START]) + "..." +
+           name.substr(starts[starts.size() - SHORT_NAME_END]);
 }

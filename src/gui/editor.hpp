@@ -40,7 +40,8 @@ struct EditorMarkup
     // New markups are changed directly instead.
     double scale_x = 1.0;
     double scale_y = 1.0;
-    bool deleted = false; // unsaved delete
+    bool reshaped = false; // a new markup resized since it was placed
+    bool deleted = false;  // unsaved delete
     bool selected = false;
     bool selectable = true; // false for links, form fields and popups: drawn, not edited
 
@@ -91,9 +92,9 @@ struct DocumentTab
     // resize_page, as it was when the drag started.
     Handle resize_handle = Handle::NONE;
     size_t resize_page = 0;
-    double resize_box[4] = {};  // x0 y0 x1 y1
-    double resize_from_x = 0.0; // the handle's display point when the drag started
-    double resize_from_y = 0.0;
+    double resize_box[4] = {};    // x0 y0 x1 y1
+    double resize_offset_x = 0.0; // from the mouse to the handle's point, display points
+    double resize_offset_y = 0.0;
     std::vector<ResizeStart> resize_start;
     bool show_properties = false;
     int id = 0; // unique per tab, for ImGui
@@ -158,5 +159,11 @@ bool editor_resize_selection(DocumentTab& tab, Tools& tools, Handle handle, doub
 // True if the markup may be moved or deleted.
 bool editor_markup_editable(const DocumentTab& tab, const EditorMarkup& markup);
 
-// The tab's label: file name, with " *" when there are unsaved changes.
+// The document's file name, without its folder.
+std::string editor_file_name(const DocumentTab& tab);
+
+// The file name, with " *" when there are unsaved changes.
 std::string editor_title(const DocumentTab& tab);
+
+// The same, with a long file name shortened in the middle: the tab label, so more tabs fit.
+std::string editor_short_title(const DocumentTab& tab);

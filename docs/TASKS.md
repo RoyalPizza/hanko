@@ -138,7 +138,7 @@ next. Milestones are described in `design.md`.
 
 ## Small: tab names
 
-- [ ] Shorten long tab names (about 24 characters, then "…") so more tabs fit; full path in a
+- [x] Shorten long tab names so more tabs fit; full file name in a
       tooltip when hovering the tab
 
 ## Notes
@@ -267,3 +267,12 @@ Things learned while doing the tasks above.
 - M7: Not scaled on existing markups: /BS and /RD widths, Bluebeam's /DS and /RC font sizes.
   The stretched appearance is what viewers show; a viewer that rebuilds it from those keys
   would differ. Save as stamp from a scaled existing ink keeps its pen width (like new ink).
+- Tab names: names over 24 characters keep the first 12 and last 9 with "..." between (the end
+  of a name often tells revisions apart; ASCII dots, as the UI font may not have "…").
+- Window title: always "Hanko", not the file name (owner, 2026-12-08).
+- Review fixes (tab names round): a resized new markup gets /M = save time like a moved one;
+  the /DA size is found by tokens (the standalone Tf operator); new ink keeps its half-pen
+  margin while scaling, so the box follows the mouse exactly; the resize follows the mouse in
+  display points (zoom or scroll during a drag is fine). Left as they are: `--test-resize` with
+  an unknown handle only logs; a file name containing "##" shows cut short in its tab (ImGui
+  hides the rest of a label after "##").

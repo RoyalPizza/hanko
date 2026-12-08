@@ -123,13 +123,25 @@ void markup_scale(Markup& markup, const PdfFont& font, double origin_x, double o
         return;
     }
 
-    // Stroke points are relative to the box; scale them in display points, then fit the box.
+    // The box scales about the origin. It holds half the pen on each side, which stays, so the
+    // points scale inside the box less that margin. Stroke points are relative to the box.
+    double half = markup.line_width / 2.0;
+    double x0 = origin_x + (markup.x - origin_x) * scale_x;
+    double y0 = origin_y + (markup.y - origin_y) * scale_y;
+    double inner_width = markup.width - 2.0 * half;
+    double inner_height = markup.height - 2.0 * half;
+    double inner_x = inner_width > 0.0
+                         ? std::fmax(0.0, (markup.width * scale_x - 2.0 * half) / inner_width)
+                         : scale_x;
+    double inner_y = inner_height > 0.0
+                         ? std::fmax(0.0, (markup.height * scale_y - 2.0 * half) / inner_height)
+                         : scale_y;
     for (std::vector<Point>& stroke : markup.strokes)
     {
         for (Point& p : stroke)
         {
-            p.x = origin_x + (markup.x + p.x - origin_x) * scale_x;
-            p.y = origin_y + (markup.y + p.y - origin_y) * scale_y;
+            p.x = x0 + half + (p.x - half) * inner_x;
+            p.y = y0 + half + (p.y - half) * inner_y;
         }
     }
     markup.x = 0.0;
@@ -873,29 +885,48 @@ static void normalize_rect(PdfObject& rect)
 }
 
 // The default appearance string with the size operand of its Tf operator multiplied by factor.
-// Left as it is if it has no "<size> Tf".
+// Left as it is if it has no "<size> Tf". Tokens are split at white space (§7.2.2), enough for
+// /DA's "<font> <size> Tf" (a name can't contain white space).
 static std::string scale_font_size(const std::string& appearance, double factor)
 {
-    size_t operator_at = appearance.find("Tf");
-    if (operator_at == std::string::npos)
+    // Start and end of every token.
+    std::vector<size_t> starts;
+    std::vector<size_t> ends;
+    size_t i = 0;
+    while (i < appearance.size())
     {
-        return appearance;
+        while (i < appearance.size() && isspace((unsigned char)appearance[i]))
+        {
+            i++;
+        }
+        if (i == appearance.size())
+        {
+            break;
+        }
+        starts.push_back(i);
+        while (i < appearance.size() && !isspace((unsigned char)appearance[i]))
+        {
+            i++;
+        }
+        ends.push_back(i);
     }
-    size_t end = operator_at;
-    while (end > 0 && (appearance[end - 1] == ' ' || appearance[end - 1] == '\t'))
+
+    for (size_t token = 1; token < starts.size(); token++)
     {
-        end--;
+        if (appearance.compare(starts[token], ends[token] - starts[token], "Tf") != 0)
+        {
+            continue;
+        }
+        std::string size_text =
+            appearance.substr(starts[token - 1], ends[token - 1] - starts[token - 1]);
+        char* end = nullptr;
+        double size = strtod(size_text.c_str(), &end);
+        if (end == size_text.c_str() || *end != '\0')
+        {
+            return appearance;
+        }
+        return appearance.substr(0, starts[token - 1]) + number_text(size * factor) +
+               appearance.substr(ends[token - 1]);
     }
-    size_t start = end;
-    while (start > 0 && (isdigit((unsigned char)appearance[start - 1]) ||
-                         appearance[start - 1] == '.' || appearance[start - 1] == '-'))
-    {
-        start--;
-    }
-    if (start == end)
-    {
-        return appearance;
-    }
-    double size = atof(appearance.substr(start, end - start).c_str());
-    return appearance.substr(0, start) + number_text(size * factor) + appearance.substr(end);
+    return appearance;
 }

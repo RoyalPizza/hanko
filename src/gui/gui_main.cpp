@@ -33,7 +33,6 @@ constexpr float ICON_WIDTH = 18.0f;
 constexpr float ICON_OFFSET_Y = 0.0f;
 constexpr const wchar_t* WINDOW_CLASS = L"hanko";
 constexpr const wchar_t* APP_NAME = L"Hanko";
-constexpr const char* APP_TITLE = "Hanko";
 constexpr const char* ERROR_TITLE = "Hanko";
 constexpr const char* CLOSE_TITLE = "Unsaved changes";
 constexpr const char* QUIT_TITLE = "Quit Hanko";
@@ -124,7 +123,6 @@ static void close_tab(int index);
 static void show_error(const std::string& message);
 static void open_file_dialog();
 static bool save_file_dialog(std::string& path);
-static void update_title();
 static void read_command_line();
 static void save_screenshot();
 static void set_window_icons(UINT dpi);
@@ -167,7 +165,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     setup_imgui(dpi_scale);
     gui.dpi_scale = dpi_scale;
     tools_init(gui.tools);
-    update_title();
     read_command_line();
 
     // Main loop: messages, then one frame. Everything runs on this thread.
@@ -766,15 +763,16 @@ static void draw_tabs()
     for (size_t i = 0; i < gui.tabs.size(); i++)
     {
         DocumentTab& tab = gui.tabs[i];
-        std::string label = editor_title(tab) + "###tab" + std::to_string(tab.id);
+        std::string label = editor_short_title(tab) + "###tab" + std::to_string(tab.id);
         bool keep = true;
         ImGuiTabItemFlags flags = gui.select_tab == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
-        if (ImGui::BeginTabItem(label.c_str(), &keep, flags))
+        bool open = ImGui::BeginTabItem(label.c_str(), &keep, flags);
+        ImGui::SetItemTooltip("%s", editor_file_name(tab).c_str());
+        if (open)
         {
             if (gui.active != (int)i)
             {
                 gui.active = (int)i;
-                update_title();
             }
             editor_draw(tab, gui.tools, gui.device);
             ImGui::EndTabItem();
@@ -1047,7 +1045,6 @@ static void open_file(const std::string& path)
     gui.tabs.push_back(std::move(tab));
     gui.select_tab = (int)gui.tabs.size() - 1;
     gui.active = gui.select_tab;
-    update_title();
 }
 
 // Saves the tab to its file, or asks for a new file first (Save As). Shows an error and
@@ -1076,7 +1073,6 @@ static bool save_tab(DocumentTab& tab, bool choose_file)
         show_error("Can't save " + path + "\n\n" + log_last_error());
         return false;
     }
-    update_title();
     return true;
 }
 
@@ -1109,7 +1105,6 @@ static void close_tab(int index)
         gui.active = (int)gui.tabs.size() - 1;
     }
     gui.select_tab = gui.active;
-    update_title();
 }
 
 static void show_error(const std::string& message)
@@ -1164,22 +1159,6 @@ static bool save_file_dialog(std::string& path)
         return false;
     }
     return utf8_from_wide(file_name.data(), path);
-}
-
-static void update_title()
-{
-    std::string title = APP_TITLE;
-    DocumentTab* tab = active_tab();
-    if (tab != nullptr && tab->viewer.open)
-    {
-        title = editor_title(*tab) + " - " + APP_TITLE;
-    }
-
-    std::vector<wchar_t> wide;
-    if (utf8_to_wide(title, wide))
-    {
-        SetWindowTextW(gui.hwnd, wide.data());
-    }
 }
 
 // hanko.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]

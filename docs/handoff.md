@@ -23,7 +23,8 @@ Last updated: 2026-12-08.
   handles with text; a new line alone gets end handles); new text scales its font size, ink and
   lines their points; existing markups get a transform of /Rect + geometry keys, /DA font size
   for text, /M. Cursors: resize arrows, move arrow, hand while panning. `--test-resize`.
-- Next: the small task "tab names" in TASKS.md (shorten to ~24 chars + tooltip with the path).
+- Tab names: long names shortened in the middle, full file name in a tooltip.
+- Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).
 - dev-standards cpp.md has an uncommitted edit (simple #define constants allowed) for the owner

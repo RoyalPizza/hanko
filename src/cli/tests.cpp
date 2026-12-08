@@ -854,9 +854,9 @@ static void test_markup_resize(TestRun& run)
     Markup scaled_line = line;
     markup_scale(scaled_line, font, line.x, line.y, 2.0, 2.0);
     check(run,
-          std::fabs(scaled_line.x - 10.0) < 0.001 &&
-              std::fabs(scaled_line.width - 102.0) < 0.001 && scaled_line.line_width == 2.0,
-          "resize: stroke points scale about the origin, pen width stays");
+          std::fabs(scaled_line.x - 9.0) < 0.001 && std::fabs(scaled_line.width - 104.0) < 0.001 &&
+              scaled_line.line_width == 2.0,
+          "resize: the box scales about the origin, pen width stays");
 
     Markup text;
     text.kind = MarkupKind::TEXT;
