@@ -205,12 +205,9 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
             snprintf(label, sizeof(label), "    %s", tools.stamps[i].name.c_str());
         }
 
-        ImGui::BeginGroup();
-        if (ImGui::Selectable(label, selected))
-        {
-            tools_select_stamp(tools, (int)i);
-        }
+        // The preview's size, fitted into the panel.
         const Texture& preview = tools.previews[i];
+        ImVec2 preview_size(0.0f, 0.0f);
         if (preview.view != nullptr)
         {
             float width = (float)preview.width;
@@ -226,7 +223,23 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
             {
                 fit = max_height / height;
             }
-            ImGui::Image((ImTextureID)(intptr_t)preview.view, ImVec2(width * fit, height * fit));
+            preview_size = ImVec2(width * fit, height * fit);
+        }
+
+        // One selectable covers the name and the preview under it, so the whole entry is
+        // highlighted and clickable; the preview is drawn over it.
+        ImGui::BeginGroup();
+        ImVec2 top = ImGui::GetCursorScreenPos();
+        float name_height = ImGui::GetTextLineHeightWithSpacing();
+        float entry_height = name_height + preview_size.y;
+        if (ImGui::Selectable(label, selected, 0, ImVec2(0.0f, entry_height)))
+        {
+            tools_select_stamp(tools, (int)i);
+        }
+        if (preview.view != nullptr)
+        {
+            ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + name_height));
+            ImGui::Image((ImTextureID)(intptr_t)preview.view, preview_size);
         }
         ImGui::EndGroup();
 

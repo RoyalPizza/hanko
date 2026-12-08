@@ -278,3 +278,5 @@ Things learned while doing the tasks above.
   hides the rest of a label after "##").
 - Settings: menu only (Tools > Settings); the toolbar's gear button is gone (owner, 2026-12-08).
 - Status bar: shows the file name, not the whole path (owner, 2026-12-08).
+- Stamps panel: one selectable covers each stamp's name and preview, so the whole entry
+  highlights and is clickable (owner, 2026-12-08).
