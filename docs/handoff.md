@@ -7,7 +7,7 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- Milestones 0-5 done and committed; each reviewed (code-review skill) and fixed before commit.
+- Milestones 0-6 done and committed; each reviewed (code-review skill) and fixed before commit.
 - M4 (editor core): markups as their own clickable layer, select/move/delete, read-only toggle
   for existing markups (off by default), context menu, wheel zoom + middle pan, tabs with a `*`
   for unsaved changes, Save / Save As (one incremental update), properties window, idle sleep.
@@ -15,7 +15,12 @@ Last updated: 2026-12-08.
   sizes; stamps panel on the right (keys 1-9, preview, drag to reorder, rename, delete); stamp
   follows the mouse; Save as stamp from the context menu; Tools > Settings (author, date format).
   Settings and stamps in %APPDATA%\Hanko\hanko.ini / stamps.ini.
-- Next: M6 Windows integration (icon, rc, manifest), then the repo move.
+- M6 (Windows integration): red seal icon (assets/hanko.ico) on both exes, the window and the
+  taskbar; version info (src/version.hpp, 0.6.0); manifest (asInvoker, Win10/11, PerMonitorV2,
+  long paths, common controls); the icon font is embedded in the viewer; Help > About.
+- Next: the final milestone, moving to the `hanko` repo. Needs the owner to create the GitHub
+  repo and clone it to D:
+oyal-git\hanko first.
 - Open owner checks: Foxit check of `annotate` (M1) and `render` (M2) output; try the viewer.
 - dev-standards cpp.md has an uncommitted edit (simple #define constants allowed) for the owner
   to review and commit.
@@ -35,6 +40,9 @@ src/gui/            pdf-gui.exe: gui_main (window, tabs, menus, toolbar, dialogs
 src/stamp/          stamp (stamps as groups of markups, stamps.ini), markup (fit, draw, read back,
                     write new markups and move/delete existing ones)
 src/ini.*, src/settings.*   hand-parsed INI; settings in %APPDATA%\Hanko
+src/app.rc, src/app.manifest, src/cli/cli.rc, src/gui/gui.rc   Windows resources
+src/version.hpp     version and resource ids
+assets/hanko.ico    app icon
 third-party/imgui/  Dear ImGui, git submodule at v1.93.1 (clone with --recursive)
 third-party/fontawesome/  icon font (fa-solid-900.ttf) and its license
 src/log.*           log_info/warning/error (stderr), log_output/_bytes (stdout)
@@ -90,8 +98,7 @@ Git repo on `main`, no remote.
   `D:\royal-git\hanko` and the exe becomes `hanko.exe`.
 - Dear ImGui is a git submodule (owner's choice), not a vendored copy.
 - Toolbar icons: Font Awesome 6.7.2 Free Solid font in third-party/fontawesome (owner, 2026-12-08),
-  merged into the UI font; codepoints in src/gui/icons.hpp. build.bat copies it next to the exe;
-  M6 can embed it as a resource instead.
+  merged into the UI font; codepoints in src/gui/icons.hpp. Embedded in pdf-gui.exe (gui.rc).
 - Project stays at `D:\local-git\pdf`. Standards at `D:\royal-git\dev-standards`.
 - Git: no Claude co-author line in commits. Commit only when asked.
 

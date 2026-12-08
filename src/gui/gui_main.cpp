@@ -1,6 +1,7 @@
 #include "file.hpp"
 #include "gui/editor.hpp"
 #include "gui/icons.hpp"
+#include "version.hpp"
 #include "gui/tools.hpp"
 #include "log.hpp"
 #include "render/bitmap.hpp"
@@ -25,6 +26,8 @@
 constexpr int WINDOW_WIDTH = 1280;
 constexpr int WINDOW_HEIGHT = 900;
 constexpr float UI_FONT_SIZE = 17.0f;
+constexpr const char* ABOUT_TITLE = "About Hanko";
+constexpr DWORD DIALOG_PATH_BUFFER = 32768; // long paths (the manifest allows them)
 constexpr float ICON_SIZE = 15.0f;
 constexpr float ICON_WIDTH = 18.0f;
 constexpr float ICON_OFFSET_Y = 0.0f;
@@ -71,6 +74,9 @@ struct Gui
     bool quit_confirmed = false;
     float dpi_scale = 1.0f;
     int idle_frames = 0;
+    HICON icon_big = nullptr; // the seal from app.rc at the window's DPI
+    HICON icon_small = nullptr;
+    bool show_about = false;
     Tools tools;
     float new_dpi_scale = 0.0f;  // set by WM_DPICHANGED, applied before the next frame
     std::string screenshot_path; // --screenshot: save the window after a few frames, then quit
@@ -106,11 +112,11 @@ static bool save_file_dialog(std::string& path);
 static void update_title();
 static void read_command_line();
 static void save_screenshot();
+static void set_window_icons(UINT dpi);
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 {
     log_open_file(file_executable_folder() + LOG_FILE_NAME);
-    ImGui_ImplWin32_EnableDpiAwareness();
     float dpi_scale = ImGui_ImplWin32_GetDpiScaleForMonitor(
         MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY));
 
@@ -136,6 +142,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         return 1;
     }
 
+    set_window_icons(GetDpiForWindow(gui.hwnd));
     DragAcceptFiles(gui.hwnd, TRUE);
     ShowWindow(gui.hwnd, show);
     UpdateWindow(gui.hwnd);
@@ -268,6 +275,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
                          suggested->right - suggested->left, suggested->bottom - suggested->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
             gui.new_dpi_scale = (float)HIWORD(wparam) / (float)USER_DEFAULT_SCREEN_DPI;
+            set_window_icons(HIWORD(wparam));
             return 0;
         }
 
@@ -375,12 +383,10 @@ static void setup_imgui(float dpi_scale)
     apply_style(dpi_scale);
 
     // Segoe UI is on every Windows; fall back to ImGui's built-in font.
-    wchar_t windows_folder[MAX_PATH];
-    std::string folder;
-    UINT len = GetWindowsDirectoryW(windows_folder, MAX_PATH);
-    if (len > 0 && len < MAX_PATH && utf8_from_wide(windows_folder, folder))
+    std::string folder = file_windows_folder();
+    if (!folder.empty())
     {
-        std::string font_path = folder + "\\Fonts\\segoeui.ttf";
+        std::string font_path = folder + "Fonts\\segoeui.ttf";
         std::vector<wchar_t> wide_font_path;
         if (utf8_to_wide(font_path, wide_font_path) &&
             GetFileAttributesW(wide_font_path.data()) != INVALID_FILE_ATTRIBUTES)
@@ -392,18 +398,23 @@ static void setup_imgui(float dpi_scale)
     {
         io.Fonts->AddFontDefault();
     }
-    std::string icon_path = file_executable_folder() + ICON_FONT_FILE;
-    if (file_exists(icon_path))
+    // The icon font is a resource in the exe (gui.rc); the atlas reads it in place.
+    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(RESOURCE_ICON_FONT), RT_RCDATA);
+    HGLOBAL loaded = resource != nullptr ? LoadResource(nullptr, resource) : nullptr;
+    void* font_data = loaded != nullptr ? LockResource(loaded) : nullptr;
+    DWORD font_size = resource != nullptr ? SizeofResource(nullptr, resource) : 0;
+    if (font_data != nullptr && font_size > 0)
     {
         ImFontConfig icons;
         icons.MergeMode = true;
+        icons.FontDataOwnedByAtlas = false;  // resource memory, never freed
         icons.GlyphMinAdvanceX = ICON_WIDTH; // same width for every icon, so buttons line up
         icons.GlyphOffset.y = ICON_OFFSET_Y;
-        io.Fonts->AddFontFromFileTTF(icon_path.c_str(), ICON_SIZE, &icons);
+        io.Fonts->AddFontFromMemoryTTF(font_data, (int)font_size, ICON_SIZE, &icons);
     }
     else
     {
-        log_warning("icon font %s is missing; toolbar icons won't show", icon_path.c_str());
+        log_warning("the icon font resource is missing; toolbar icons won't show");
     }
 
     ImGui_ImplWin32_Init(gui.hwnd);
@@ -643,6 +654,14 @@ static void draw_menu()
         }
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Help"))
+    {
+        if (ImGui::MenuItem("About Hanko"))
+        {
+            gui.show_about = true;
+        }
+        ImGui::EndMenu();
+    }
 
     ImGui::EndMenuBar();
 }
@@ -793,6 +812,31 @@ static void draw_status_bar(float height)
 // Error messages, and the questions about unsaved changes.
 static void draw_dialogs()
 {
+    if (gui.show_about)
+    {
+        ImGui::OpenPopup(ABOUT_TITLE);
+        gui.show_about = false;
+    }
+    if (ImGui::BeginPopupModal(ABOUT_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::Text(APP_NAME_TEXT " " VERSION_TEXT);
+        ImGui::TextUnformatted(
+            "Stamps, initials and signatures on PDFs, as standard annotations.");
+        ImGui::Spacing();
+        ImGui::TextDisabled(
+            "UI: Dear ImGui (MIT). Toolbar icons: Font Awesome Free (SIL OFL 1.1).");
+        ImGui::TextDisabled("Settings and stamps: %s", file_app_data_folder().c_str());
+        ImGui::Spacing();
+        bool key_close =
+            !ImGui::IsWindowAppearing() && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                                            ImGui::IsKeyPressed(ImGuiKey_Enter, false));
+        if (ImGui::Button("OK") || key_close)
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
     if (gui.show_error)
     {
         ImGui::OpenPopup(ERROR_TITLE);
@@ -1062,13 +1106,13 @@ static void show_error(const std::string& message)
 // The standard Windows open dialog, PDFs only.
 static void open_file_dialog()
 {
-    wchar_t file_name[MAX_PATH] = {};
+    std::vector<wchar_t> file_name(DIALOG_PATH_BUFFER);
     OPENFILENAMEW dialog = {};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = gui.hwnd;
     dialog.lpstrFilter = L"PDF files (*.pdf)\0*.pdf\0All files (*.*)\0*.*\0";
-    dialog.lpstrFile = file_name;
-    dialog.nMaxFile = MAX_PATH;
+    dialog.lpstrFile = file_name.data();
+    dialog.nMaxFile = (DWORD)file_name.size();
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&dialog))
     {
@@ -1076,7 +1120,7 @@ static void open_file_dialog()
     }
 
     std::string path;
-    if (utf8_from_wide(file_name, path))
+    if (utf8_from_wide(file_name.data(), path))
     {
         open_file(path);
     }
@@ -1087,24 +1131,24 @@ static void open_file_dialog()
 static bool save_file_dialog(std::string& path)
 {
     std::vector<wchar_t> suggested;
-    wchar_t file_name[MAX_PATH] = {};
-    if (utf8_to_wide(path, suggested) && suggested.size() < MAX_PATH)
+    std::vector<wchar_t> file_name(DIALOG_PATH_BUFFER);
+    if (utf8_to_wide(path, suggested) && suggested.size() < file_name.size())
     {
-        memcpy(file_name, suggested.data(), suggested.size() * sizeof(wchar_t));
+        memcpy(file_name.data(), suggested.data(), suggested.size() * sizeof(wchar_t));
     }
     OPENFILENAMEW dialog = {};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = gui.hwnd;
     dialog.lpstrFilter = L"PDF files (*.pdf)\0*.pdf\0";
-    dialog.lpstrFile = file_name;
-    dialog.nMaxFile = MAX_PATH;
+    dialog.lpstrFile = file_name.data();
+    dialog.nMaxFile = (DWORD)file_name.size();
     dialog.lpstrDefExt = L"pdf";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&dialog))
     {
         return false;
     }
-    return utf8_from_wide(file_name, path);
+    return utf8_from_wide(file_name.data(), path);
 }
 
 static void update_title()
@@ -1376,5 +1420,37 @@ static void save_screenshot()
     if (bitmap_write_bmp(bitmap, gui.screenshot_path))
     {
         log_info("screenshot saved to %s", gui.screenshot_path.c_str());
+    }
+}
+
+// The seal from app.rc in the sizes Windows wants at this DPI: large for Alt+Tab and the
+// taskbar, small for the title bar. Replaces (and frees) the ones set before.
+static void set_window_icons(UINT dpi)
+{
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    HICON big_icon = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(RESOURCE_APP_ICON), IMAGE_ICON,
+                                       GetSystemMetricsForDpi(SM_CXICON, dpi),
+                                       GetSystemMetricsForDpi(SM_CYICON, dpi), LR_DEFAULTCOLOR);
+    HICON small_icon =
+        (HICON)LoadImageW(instance, MAKEINTRESOURCEW(RESOURCE_APP_ICON), IMAGE_ICON,
+                          GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+                          GetSystemMetricsForDpi(SM_CYSMICON, dpi), LR_DEFAULTCOLOR);
+    if (big_icon != nullptr)
+    {
+        SendMessageW(gui.hwnd, WM_SETICON, ICON_BIG, (LPARAM)big_icon);
+        if (gui.icon_big != nullptr)
+        {
+            DestroyIcon(gui.icon_big);
+        }
+        gui.icon_big = big_icon;
+    }
+    if (small_icon != nullptr)
+    {
+        SendMessageW(gui.hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
+        if (gui.icon_small != nullptr)
+        {
+            DestroyIcon(gui.icon_small);
+        }
+        gui.icon_small = small_icon;
     }
 }

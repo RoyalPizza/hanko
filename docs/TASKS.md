@@ -115,8 +115,8 @@ next. Milestones are described in `design.md`.
 
 ## Milestone 6: Windows integration
 
-- [ ] Icon (`assets/hanko.ico`), resource script with icon, version info and manifest
-- [ ] build.bat: rc.exe, link into both executables; window and taskbar icon
+- [x] Icon (`assets/hanko.ico`), resource script with icon, version info and manifest
+- [x] build.bat: rc.exe, link into both executables; window and taskbar icon
 
 ## Final milestone: Move to the hanko repo
 
@@ -215,3 +215,16 @@ Things learned while doing the tasks above.
 - M5 GUI test options: --test-text x y text, --test-date x y, --test-line x0 y0 x1 y1,
   --test-stamp n x y (display points on page 1), --test-save-stamp (names it "Test stamp", not
   saved to AppData).
+- M6: `src/app.rc` holds what both exes share (icon, version info, manifest) and is included by
+  `src/cli/cli.rc` and `src/gui/gui.rc`, which set the description and file name. rc.exe runs
+  from the repo root with `/I src`, so paths in the .rc files are from the root. The viewer's
+  resources also hold the icon font (RCDATA), loaded with FontDataOwnedByAtlas = false.
+- M6: The manifest sets PerMonitorV2, so the ImGui_ImplWin32_EnableDpiAwareness call is gone.
+- M6: The icon is the red seal with 判 (han, "seal"), made with a throwaway PIL script (Yu Gothic
+  Bold) at 16-256 px; sizes under 32 px drop the inner ring and use a larger character.
+- M6: Version is in `src/version.hpp` (0.6.0); shown in `pdf help`, Help > About and the exe's
+  file properties.
+- M6: Long paths (the manifest's longPathAware) meant dropping every MAX_PATH buffer: the exe
+  folder and Windows folder grow their buffers, the file dialogs use 32768, and the save's
+  temporary file is made with CreateFileW(CREATE_NEW) instead of GetTempFileNameW.
+- M6: `small` is a Windows macro (rpcndr.h), like `far`; don't use it as a name.

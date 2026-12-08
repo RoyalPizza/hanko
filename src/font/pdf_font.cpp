@@ -339,16 +339,14 @@ static bool load_system(const PdfObject* descriptor, const std::string& name, Fo
     auto cached = files.files.find(file_name);
     if (cached == files.files.end())
     {
-        wchar_t windows_folder[MAX_PATH];
-        UINT len = GetWindowsDirectoryW(windows_folder, MAX_PATH);
-        std::string folder;
-        if (len == 0 || len >= MAX_PATH || !utf8_from_wide(windows_folder, folder))
+        std::string folder = file_windows_folder();
+        if (folder.empty())
         {
             return false;
         }
 
         std::vector<uint8_t> data;
-        if (!file_read_all(folder + "\\Fonts\\" + file_name, data))
+        if (!file_read_all(folder + "Fonts\\" + file_name, data))
         {
             return false;
         }

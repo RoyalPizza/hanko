@@ -19,6 +19,9 @@ bool file_exists(const std::string& path);
 // The folder the running executable is in, with a trailing backslash, or "" if unknown.
 std::string file_executable_folder();
 
+// The Windows folder (e.g. C:\Windows\), with a trailing backslash, or "" if unknown.
+std::string file_windows_folder();
+
 // The app's folder for settings: %APPDATA%\Hanko\ (with a trailing backslash), created if
 // missing. Falls back to the executable's folder if APPDATA isn't set or can't be used.
 std::string file_app_data_folder();

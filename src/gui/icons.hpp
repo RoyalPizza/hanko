@@ -1,10 +1,8 @@
 #pragma once
 
 // Toolbar icons: codepoints in Font Awesome 6 Free Solid (third-party/fontawesome, SIL OFL 1.1),
-// merged into the UI font. Each is the UTF-8 for one private-use codepoint; the comment is the
-// icon's Font Awesome name.
-
-#define ICON_FONT_FILE "fa-solid-900.ttf"
+// embedded in the exe (gui.rc) and merged into the UI font. Each is the UTF-8 for one private-use
+// codepoint; the comment is the icon's Font Awesome name.
 
 #define ICON_OPEN "\xEF\x81\xBC"      // folder-open, U+F07C
 #define ICON_SAVE "\xEF\x83\x87"      // floppy-disk, U+F0C7

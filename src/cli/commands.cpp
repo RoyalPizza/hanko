@@ -265,7 +265,7 @@ int command_stamp(const std::vector<std::string>& arguments)
 {
     if (arguments.size() != 6 && arguments.size() != 7)
     {
-        log_error("usage: pdf stamp <in.pdf> <out.pdf> <page> <x> <y> <template> [text]");
+        log_error("usage: pdf stamp <in.pdf> <out.pdf> <page> <x> <y> <stamp> | text \"...\"");
         return EXIT_FAILED;
     }
 

@@ -39,11 +39,13 @@ The overrides below win over the standard.
 ```
 src/            shared source (.hpp/.cpp): pdf/, render/, font/, compress/, log, file, utf8
 src/cli/        command-line program bin\pdf.exe: main, commands, tests
-src/gui/        viewer bin\pdf-gui.exe: gui_main, viewer, texture (Dear ImGui + D3D11)
+src/gui/        viewer bin\pdf-gui.exe: gui_main, editor, tools, viewer, texture (Dear ImGui + D3D11)
+src/app.rc      resources both exes share (icon, version, manifest); cli/cli.rc and gui/gui.rc
+assets/         hanko.ico
 bin/            build output (generated, gitignored)
 obj/            .obj files (generated, gitignored)
 third-party/    imgui/: git submodule pinned to v1.93.1 (clone with --recursive);
-                fontawesome/: fa-solid-900.ttf 6.7.2 + LICENSE.txt (build.bat copies it to bin)
+                fontawesome/: fa-solid-900.ttf 6.7.2 + LICENSE.txt (embedded in the viewer exe)
 docs/           design.md, TASKS.md, handoff.md, findings (kebab-case.md)
 samples/        real PDFs for testing. Read-only: stamp copies, never the originals
 build.bat

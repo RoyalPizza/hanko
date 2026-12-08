@@ -1,6 +1,7 @@
 #include "cli/commands.hpp"
 #include "log.hpp"
 #include "utf8.hpp"
+#include "version.hpp"
 
 #include <string>
 #include <string_view>
@@ -43,7 +44,7 @@ constexpr CommandInfo COMMANDS[] = {
       .usage = "render <file.pdf> <page> <out.bmp> [dpi] [--no-annotations]   page to BMP" },
     { .name = "stamp",
       .command = Command::STAMP,
-      .usage = "stamp <in.pdf> <out.pdf> <page> <x> <y> <template> [text]   add a markup" },
+      .usage = "stamp <in.pdf> <out.pdf> <page> <x> <y> <stamp> | text \"...\"   add a stamp" },
     { .name = "test",
       .command = Command::TEST,
       .usage = "test                              run the built-in tests" },
@@ -133,6 +134,7 @@ static int run_command(Command command, const std::vector<std::string>& argument
 
 static void print_usage()
 {
+    log_info(APP_NAME_TEXT " " VERSION_TEXT " command line");
     log_info("usage: pdf <command> [arguments]");
     for (const CommandInfo& info : COMMANDS)
     {

@@ -9,7 +9,10 @@
 #include <filesystem>
 #include <system_error>
 
-constexpr const wchar_t* TEMPORARY_PREFIX = L"pdf";
+constexpr const wchar_t* TEMPORARY_PREFIX = L"~hanko-";
+constexpr int MAX_TEMPORARY_TRIES = 1000;
+constexpr DWORD FIRST_PATH_BUFFER = 260;
+constexpr DWORD LONGEST_PATH = 32768; // the Windows limit for long paths, in UTF-16 units
 #define APP_FOLDER_NAME "Hanko"
 
 static FILE* file_open(const std::string& path, const wchar_t* mode);
@@ -64,18 +67,40 @@ bool file_write_all(const std::string& path, const std::vector<uint8_t>& data)
     }
 
     // A fresh, uniquely named file in the same folder, so the final rename stays on one drive
-    // and can never land on an existing file. GetTempFileNameW creates it empty.
+    // and can never land on an existing file. CREATE_NEW fails if the name is taken, so the
+    // file is ours. (Not GetTempFileNameW: it is limited to MAX_PATH.)
     std::filesystem::path folder = std::filesystem::path(wide_path.data()).parent_path();
     if (folder.empty())
     {
         folder = L".";
     }
-    wchar_t temporary_path[MAX_PATH];
-    if (GetTempFileNameW(folder.c_str(), TEMPORARY_PREFIX, 0, temporary_path) == 0)
+    std::wstring temporary;
+    bool created = false;
+    for (int attempt = 0; attempt < MAX_TEMPORARY_TRIES && !created; attempt++)
+    {
+        temporary =
+            (folder /
+             (std::wstring(TEMPORARY_PREFIX) + std::to_wstring(GetCurrentProcessId()) + L"-" +
+              std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(attempt) + L".tmp"))
+                .wstring();
+        HANDLE handle = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(handle);
+            created = true;
+        }
+        else if (GetLastError() != ERROR_FILE_EXISTS)
+        {
+            break;
+        }
+    }
+    if (!created)
     {
         log_error("can't create a temporary file next to %s", path.c_str());
         return false;
     }
+    const wchar_t* temporary_path = temporary.c_str();
 
     FILE* file = _wfopen(temporary_path, L"wb");
     if (file == nullptr)
@@ -120,15 +145,47 @@ bool file_exists(const std::string& path)
 
 std::string file_executable_folder()
 {
-    wchar_t path[MAX_PATH];
-    DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    // GetModuleFileNameW truncates silently (returns the buffer size): grow until it fits.
+    std::vector<wchar_t> path(FIRST_PATH_BUFFER);
+    DWORD len = 0;
+    while (true)
+    {
+        len = GetModuleFileNameW(nullptr, path.data(), (DWORD)path.size());
+        if (len == 0 || len < path.size() || path.size() >= LONGEST_PATH)
+        {
+            break;
+        }
+        path.resize(path.size() * 2);
+    }
     std::string folder;
-    if (len == 0 || len >= MAX_PATH || !utf8_from_wide(path, folder))
+    if (len == 0 || len >= path.size() || !utf8_from_wide(path.data(), folder))
     {
         return "";
     }
     size_t slash = folder.find_last_of("\\/");
     return slash == std::string::npos ? "" : folder.substr(0, slash + 1);
+}
+
+std::string file_windows_folder()
+{
+    // Called with no buffer, GetWindowsDirectoryW returns the size needed (with the NUL).
+    UINT needed = GetWindowsDirectoryW(nullptr, 0);
+    if (needed == 0)
+    {
+        return "";
+    }
+    std::vector<wchar_t> path(needed);
+    UINT len = GetWindowsDirectoryW(path.data(), needed);
+    std::string folder;
+    if (len == 0 || len >= needed || !utf8_from_wide(path.data(), folder))
+    {
+        return "";
+    }
+    if (folder.back() != '\\')
+    {
+        folder += '\\';
+    }
+    return folder;
 }
 
 std::string file_app_data_folder()

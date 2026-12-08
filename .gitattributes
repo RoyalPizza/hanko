@@ -3,3 +3,4 @@
 *.pdf binary
 *.bmp binary
 third-party/** -text
+*.ico binary
