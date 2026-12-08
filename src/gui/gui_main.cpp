@@ -806,7 +806,7 @@ static void draw_status_bar(float height)
         ImGui::TextUnformatted(tab->allow_editing ? "editing existing markups allowed"
                                                   : "existing markups read-only");
         ImGui::SameLine(0.0f, STATUS_GAP);
-        ImGui::TextUnformatted(viewer.path.c_str());
+        ImGui::TextUnformatted(editor_file_name(*tab).c_str());
     }
     else
     {
