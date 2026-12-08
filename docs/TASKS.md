@@ -51,26 +51,27 @@ next. Milestones are described in `design.md`.
 
 ## Milestone 2: Rasterize
 
-- [ ] `bitmap` module: RGBA buffer, write BMP
-- [ ] `render` command: page to BMP at a given zoom (white page first)
-- [ ] `pdf_content`: content stream tokenizer and operator dispatch, graphics state stack
+- [x] `bitmap` module: RGBA buffer, write BMP
+- [x] `render` command: page to BMP at a given zoom (white page first)
+- [x] `pdf_content`: content stream tokenizer and operator dispatch, graphics state stack
       (`q`/`Q`, `cm`). §8.2–8.4
-- [ ] Page transform: `/MediaBox`, `/CropBox`, `/Rotate`, zoom → device pixels
-- [ ] `raster`: anti-aliased path fill (non-zero and even-odd), rectangles first
-- [ ] Paths: `m l c v y h re`, Bézier flattening. §8.5
-- [ ] Colours: `g G rg RG k K`, DeviceGray/RGB/CMYK. §8.6
-- [ ] Strokes: width, joins, caps, dashes, hairlines (minimum 1 pixel)
-- [ ] Clipping: `W`/`W*`, clip masks. §8.5.4
-- [ ] ExtGState: `gs` with the keys the samples use (`/CA`, `/ca`, `/LW`, ...)
-- [ ] Done check (vector): sample table lines render correctly
-- [ ] `font_truetype`: parse `cmap`, `loca`, `glyf`, `hmtx`, `head`; glyph outlines
-- [ ] Text operators: `BT ET Tf Tm Td TD T* Tj TJ ' " Tc Tw Tz TL Ts`. §9.3–9.4
-- [ ] Simple TrueType fonts with `/WinAnsiEncoding`, `/Widths`
-- [ ] Type0 / `CIDFontType2` with `/Identity-H`, `/W` widths, `/CIDToGIDMap`. §9.7
-- [ ] Non-embedded standard fonts: map Helvetica etc. to `C:\Windows\Fonts` (Arial ...)
-- [ ] Form XObjects (`Do`), `/Matrix`, `/BBox`. §8.10
-- [ ] Annotation appearance streams: draw `/AP /N` into `/Rect`. §12.5.5
+- [x] Page transform: `/MediaBox`, `/CropBox`, `/Rotate`, zoom → device pixels
+- [x] `raster`: anti-aliased path fill (non-zero and even-odd), rectangles first
+- [x] Paths: `m l c v y h re`, Bézier flattening. §8.5
+- [x] Colours: `g G rg RG k K`, DeviceGray/RGB/CMYK. §8.6
+- [x] Strokes: width, joins, caps, dashes, hairlines (minimum 1 pixel)
+- [x] Clipping: `W`/`W*`, clip masks. §8.5.4
+- [x] ExtGState: `gs` with the keys the samples use (`/CA`, `/ca`, `/LW`, ...)
+- [x] Done check (vector): sample table lines render correctly
+- [x] `font_truetype`: parse `cmap`, `loca`, `glyf`, `hmtx`, `head`; glyph outlines
+- [x] Text operators: `BT ET Tf Tm Td TD T* Tj TJ ' " Tc Tw Tz TL Ts`. §9.3–9.4
+- [x] Simple TrueType fonts with `/WinAnsiEncoding`, `/Widths`
+- [x] Type0 / `CIDFontType2` with `/Identity-H`, `/W` widths, `/CIDToGIDMap`. §9.7
+- [x] Non-embedded standard fonts: map Helvetica etc. to `C:\Windows\Fonts` (Arial ...)
+- [x] Form XObjects (`Do`), `/Matrix`, `/BBox`. §8.10
+- [x] Annotation appearance streams: draw `/AP /N` into `/Rect`. §12.5.5
 - [ ] Done check: the sample page with all its markups renders correctly next to Foxit
+      (looks right to me; the owner still has to compare it with Foxit)
 
 ## Milestone 3: Viewer GUI
 
@@ -129,3 +130,21 @@ Things learned while doing the tasks above.
 - M1 review: identifiers renamed to the standard's no-abbreviation rule (number, generation,
   object, document, dictionary, reference, parameters, annotation, position, arguments).
 - M1: Foxit visual check of `annotate` output still waiting for the owner.
+- M2: `pdf render <file> <page> <out.bmp> [dpi] [--no-annotations]`. The sample renders with
+  its table, Calibri text, and all 103 markups (FreeText, ink, snapshot stamp). Release build:
+  ~40 ms at 96 dpi including markups; the debug build is ~10x slower.
+- M2: Rules thinner than a pixel (filled rects and strokes) are drawn 1 pixel wide, like viewers
+  that "enhance thin lines"; the sample's 0.06 pt table lines would be invisible otherwise.
+- M2: Not drawn yet (warn once): images, shadings, patterns, Type 1 / CFF font programs
+  (substituted by a Windows font), Type 3 glyphs, transparency groups and soft masks.
+- M2: Encoding tables in `src/font/font_encoding.cpp` were generated once from cp1252 and the
+  Annex D glyph names.
+- M2: Bug found while testing: `Tf` was ignored because the operand check wanted both operands
+  to be numbers. Mixed-type operands need their own checks.
+- M2 review fixes: forms can't pop their caller's graphics states (stack floor), clip masks
+  cover only their area and are freed on Q, DeviceN up to 32 components, Indexed hival clamped,
+  render size limits (200 M pixels for `render`, int-safe page sizes, BMP < 4 GB), thin strokes
+  under non-uniform transforms drawn 1 px in device space, bounds checks in composite glyphs,
+  odd dash arrays repeat (`[3]` = 3 on 3 off), Type 3 fonts skipped with FontMatrix widths, no
+  Mac-cmap guessing for substitute fonts, `render` timing with C `clock()` (no Windows timing
+  APIs outside the allowed uses).

@@ -19,5 +19,8 @@ int command_dump(const std::vector<std::string>& arguments);
 // an incremental update.
 int command_annotate(const std::vector<std::string>& arguments);
 
+// render <file.pdf> <page> <out.bmp> [dpi] [--no-annotations]: draws a page to a BMP file.
+int command_render(const std::vector<std::string>& arguments);
+
 // test: runs the built-in tests.
 int command_test(const std::vector<std::string>& arguments);

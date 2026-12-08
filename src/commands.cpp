@@ -7,7 +7,11 @@
 #include "pdf/pdf_object.hpp"
 #include "pdf/pdf_serialize.hpp"
 #include "pdf/pdf_writer.hpp"
+#include "render/bitmap.hpp"
+#include "render/pdf_render.hpp"
 #include "tests.hpp"
+
+#include <ctime>
 
 #include <cstdint>
 #include <cstdio>
@@ -18,7 +22,11 @@ constexpr size_t DUMP_SHORT_ITEMS = 16;
 constexpr size_t DUMP_ALL_ITEMS = (size_t)-1;
 constexpr double TEST_SQUARE_SIZE = 72.0; // one inch
 constexpr double TEST_SQUARE_LINE_WIDTH = 2.0;
-constexpr int64_t ANNOTATION_FLAG_PRINT = 4; // §12.5.3, Table 165
+constexpr int64_t DEFAULT_RENDER_DPI = 96;
+constexpr int64_t MIN_RENDER_DPI = 10;
+constexpr int64_t MAX_RENDER_DPI = 1200;
+constexpr int64_t MAX_RENDER_PIXELS = 200000000; // 800 MB of RGBA
+constexpr int64_t ANNOTATION_FLAG_PRINT = 4;     // §12.5.3, Table 165
 
 static bool parse_number(const std::string& text, int64_t& out);
 static bool parse_page_number(const PdfDocument& document, const std::string& text, size_t& index);
@@ -176,6 +184,74 @@ int command_annotate(const std::vector<std::string>& arguments)
 
     log_output("added a test annotation to page %zu, wrote %s (%zu bytes appended)",
                page_index + 1, out_path.c_str(), out.size() - document.data.size());
+    return EXIT_OK;
+}
+
+int command_render(const std::vector<std::string>& arguments)
+{
+    std::vector<std::string> positional;
+    bool annotations = true;
+    for (const std::string& argument : arguments)
+    {
+        if (argument == "--no-annotations")
+        {
+            annotations = false;
+        }
+        else
+        {
+            positional.push_back(argument);
+        }
+    }
+    if (positional.size() != 3 && positional.size() != 4)
+    {
+        log_error("usage: pdf render <file.pdf> <page> <out.bmp> [dpi] [--no-annotations]");
+        return EXIT_FAILED;
+    }
+
+    int64_t dpi = DEFAULT_RENDER_DPI;
+    if (positional.size() == 4 &&
+        (!parse_number(positional[3], dpi) || dpi < MIN_RENDER_DPI || dpi > MAX_RENDER_DPI))
+    {
+        log_error("dpi must be %d to %d: %s", (int)MIN_RENDER_DPI, (int)MAX_RENDER_DPI,
+                  positional[3].c_str());
+        return EXIT_FAILED;
+    }
+
+    PdfDocument document;
+    if (!pdf_document_open(positional[0], document))
+    {
+        return EXIT_FAILED;
+    }
+    size_t page_index = 0;
+    if (!parse_page_number(document, positional[1], page_index))
+    {
+        return EXIT_FAILED;
+    }
+
+    int width = 0;
+    int height = 0;
+    pdf_render_page_size(document.pages[page_index], (double)dpi, width, height);
+
+    if ((int64_t)width * (int64_t)height > MAX_RENDER_PIXELS)
+    {
+        log_error("page %zu at %lld dpi would be %d x %d pixels; use a lower dpi", page_index + 1,
+                  (long long)dpi, width, height);
+        return EXIT_FAILED;
+    }
+
+    RenderCache cache;
+    Bitmap bitmap;
+    clock_t start = clock();
+    pdf_render_page(document, cache, page_index, (double)dpi, IntRect{ 0, 0, width, height },
+                    annotations, bitmap);
+    double milliseconds = (double)(clock() - start) * 1000.0 / CLOCKS_PER_SEC;
+
+    if (!bitmap_write_bmp(bitmap, positional[2]))
+    {
+        return EXIT_FAILED;
+    }
+    log_output("rendered page %zu at %lld dpi: %d x %d pixels in %.1f ms, wrote %s",
+               page_index + 1, (long long)dpi, width, height, milliseconds, positional[2].c_str());
     return EXIT_OK;
 }
 

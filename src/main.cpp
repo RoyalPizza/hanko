@@ -12,6 +12,7 @@ enum class Command
     INFO,
     DUMP,
     ANNOTATE,
+    RENDER,
     TEST,
 };
 
@@ -36,6 +37,9 @@ constexpr CommandInfo COMMANDS[] = {
     { .name = "annotate",
       .command = Command::ANNOTATE,
       .usage = "annotate <in.pdf> <out.pdf> [page]   copy with a test annotation appended" },
+    { .name = "render",
+      .command = Command::RENDER,
+      .usage = "render <file.pdf> <page> <out.bmp> [dpi] [--no-annotations]   page to BMP" },
     { .name = "test",
       .command = Command::TEST,
       .usage = "test                              run the built-in tests" },
@@ -109,6 +113,9 @@ static int run_command(Command command, const std::vector<std::string>& argument
 
         case Command::ANNOTATE:
             return command_annotate(arguments);
+
+        case Command::RENDER:
+            return command_render(arguments);
 
         case Command::TEST:
             return command_test(arguments);

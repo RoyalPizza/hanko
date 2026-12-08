@@ -1,0 +1,281 @@
+#include "render/raster.hpp"
+
+#include <cmath>
+
+// Coverage of each pixel in the shape's bounding box. Each edge adds signed area to the
+// cells it crosses; a running sum along a row turns that into the winding coverage.
+struct Coverage
+{
+    IntRect rect;
+    int width = 0;
+    std::vector<float> cells; // (width + 2) per row
+};
+
+static bool compute_coverage(const std::vector<Polyline>& polygons, const IntRect& limit,
+                             FillRule rule, Coverage& coverage, std::vector<float>& row_values);
+static void add_edge(Coverage& coverage, Point from, Point to);
+static void add_piece(Coverage& coverage, int row, double xa, double xb, double dy);
+static float coverage_from_winding(float winding, FillRule rule);
+static double mask_value(const Clip& clip, int x, int y);
+
+void raster_fill(Bitmap& bitmap, const std::vector<Polyline>& polygons, FillRule rule, Color color,
+                 double alpha, const Clip& clip)
+{
+    IntRect limit = rect_intersect(clip.rect, IntRect{ 0, 0, bitmap.width, bitmap.height });
+    Coverage coverage;
+    std::vector<float> values;
+    if (alpha <= 0.0 || !compute_coverage(polygons, limit, rule, coverage, values))
+    {
+        return;
+    }
+
+    double source[3] = { color.r * 255.0, color.g * 255.0, color.b * 255.0 };
+    int width = coverage.rect.x1 - coverage.rect.x0;
+    for (int y = coverage.rect.y0; y < coverage.rect.y1; y++)
+    {
+        const float* row = &values[(size_t)(y - coverage.rect.y0) * (size_t)width];
+        uint8_t* pixels = &bitmap.pixels[((size_t)y * (size_t)bitmap.width) * 4];
+        for (int i = 0; i < width; i++)
+        {
+            int x = coverage.rect.x0 + i;
+            double a = row[i] * alpha * mask_value(clip, x, y);
+            if (a <= 0.0)
+            {
+                continue;
+            }
+
+            uint8_t* pixel = &pixels[(size_t)x * 4];
+            for (int channel = 0; channel < 3; channel++)
+            {
+                double value = pixel[channel] + (source[channel] - pixel[channel]) * a;
+                pixel[channel] = (uint8_t)(value + 0.5);
+            }
+        }
+    }
+}
+
+void raster_clip_mask(int width, int height, const std::vector<Polyline>& polygons, FillRule rule,
+                      const Clip& clip, std::vector<uint8_t>& mask, IntRect& rect)
+{
+    mask.clear();
+    IntRect limit = rect_intersect(clip.rect, IntRect{ 0, 0, width, height });
+    Coverage coverage;
+    std::vector<float> values;
+    if (!compute_coverage(polygons, limit, rule, coverage, values))
+    {
+        rect = IntRect{};
+        return;
+    }
+
+    rect = coverage.rect;
+    int cover_width = coverage.rect.x1 - coverage.rect.x0;
+    int cover_height = coverage.rect.y1 - coverage.rect.y0;
+    mask.assign((size_t)cover_width * (size_t)cover_height, 0);
+    for (int row = 0; row < cover_height; row++)
+    {
+        for (int i = 0; i < cover_width; i++)
+        {
+            size_t index = (size_t)row * (size_t)cover_width + (size_t)i;
+            double a =
+                values[index] * mask_value(clip, coverage.rect.x0 + i, coverage.rect.y0 + row);
+            mask[index] = (uint8_t)(a * 255.0 + 0.5);
+        }
+    }
+}
+
+IntRect rect_intersect(const IntRect& a, const IntRect& b)
+{
+    IntRect r;
+    r.x0 = a.x0 > b.x0 ? a.x0 : b.x0;
+    r.y0 = a.y0 > b.y0 ? a.y0 : b.y0;
+    r.x1 = a.x1 < b.x1 ? a.x1 : b.x1;
+    r.y1 = a.y1 < b.y1 ? a.y1 : b.y1;
+    return r;
+}
+
+bool rect_is_empty(const IntRect& r)
+{
+    return r.x1 <= r.x0 || r.y1 <= r.y0;
+}
+
+// Fills row_values with coverage 0..1 for every pixel of coverage.rect, row by row. Returns
+// false if the shape doesn't touch limit.
+static bool compute_coverage(const std::vector<Polyline>& polygons, const IntRect& limit,
+                             FillRule rule, Coverage& coverage, std::vector<float>& row_values)
+{
+    double min_x = 1e300;
+    double min_y = 1e300;
+    double max_x = -1e300;
+    double max_y = -1e300;
+    for (const Polyline& polygon : polygons)
+    {
+        for (const Point& p : polygon.points)
+        {
+            min_x = std::fmin(min_x, p.x);
+            min_y = std::fmin(min_y, p.y);
+            max_x = std::fmax(max_x, p.x);
+            max_y = std::fmax(max_y, p.y);
+        }
+    }
+    if (min_x > max_x)
+    {
+        return false;
+    }
+
+    IntRect bounds;
+    bounds.x0 = (int)std::fmax(std::floor(min_x), -1e9);
+    bounds.y0 = (int)std::fmax(std::floor(min_y), -1e9);
+    bounds.x1 = (int)std::fmin(std::ceil(max_x) + 1, 1e9);
+    bounds.y1 = (int)std::fmin(std::ceil(max_y) + 1, 1e9);
+    coverage.rect = rect_intersect(bounds, limit);
+    if (rect_is_empty(coverage.rect))
+    {
+        return false;
+    }
+
+    int width = coverage.rect.x1 - coverage.rect.x0;
+    int height = coverage.rect.y1 - coverage.rect.y0;
+    coverage.width = width;
+    coverage.cells.assign((size_t)(width + 2) * (size_t)height, 0.0f);
+
+    for (const Polyline& polygon : polygons)
+    {
+        size_t count = polygon.points.size();
+        for (size_t i = 0; i < count; i++)
+        {
+            // Fills always close their subpaths (§8.5.3.1).
+            Point from = polygon.points[i];
+            Point to = polygon.points[(i + 1) % count];
+            add_edge(coverage, from, to);
+        }
+    }
+
+    row_values.assign((size_t)width * (size_t)height, 0.0f);
+    for (int y = 0; y < height; y++)
+    {
+        const float* cells = &coverage.cells[(size_t)y * (size_t)(width + 2)];
+        float* out = &row_values[(size_t)y * (size_t)width];
+        float winding = 0.0f;
+        for (int x = 0; x < width; x++)
+        {
+            winding += cells[x];
+            out[x] = coverage_from_winding(winding, rule);
+        }
+    }
+
+    return true;
+}
+
+// Splits the edge at pixel rows; each row's piece goes to add_piece.
+static void add_edge(Coverage& coverage, Point from, Point to)
+{
+    double x0 = from.x - coverage.rect.x0;
+    double y0 = from.y - coverage.rect.y0;
+    double x1 = to.x - coverage.rect.x0;
+    double y1 = to.y - coverage.rect.y0;
+    if (y0 == y1)
+    {
+        return;
+    }
+
+    double direction = 1.0;
+    if (y0 > y1)
+    {
+        direction = -1.0;
+        double t = x0;
+        x0 = x1;
+        x1 = t;
+        t = y0;
+        y0 = y1;
+        y1 = t;
+    }
+
+    int height = coverage.rect.y1 - coverage.rect.y0;
+    double top = std::fmax(y0, 0.0);
+    double bottom = std::fmin(y1, (double)height);
+    if (top >= bottom)
+    {
+        return;
+    }
+
+    double dx_dy = (x1 - x0) / (y1 - y0);
+    int first_row = (int)std::floor(top);
+    int last_row = (int)std::ceil(bottom) - 1;
+    for (int row = first_row; row <= last_row; row++)
+    {
+        double ya = std::fmax(top, (double)row);
+        double yb = std::fmin(bottom, (double)row + 1.0);
+        if (yb <= ya)
+        {
+            continue;
+        }
+        double xa = x0 + (ya - y0) * dx_dy;
+        double xb = x0 + (yb - y0) * dx_dy;
+        add_piece(coverage, row, xa, xb, (yb - ya) * direction);
+    }
+}
+
+// One edge piece inside a single row. It covers every cell to its right fully (by dy), and
+// the cells it passes through partly: the part of each cell right of the piece.
+static void add_piece(Coverage& coverage, int row, double xa, double xb, double dy)
+{
+    double width = (double)coverage.width;
+    // Parts left of the area are drawn at its left edge: they still cover everything to the
+    // right. Parts right of it cover nothing visible.
+    xa = std::fmin(std::fmax(xa, 0.0), width);
+    xb = std::fmin(std::fmax(xb, 0.0), width);
+    if (xa > xb)
+    {
+        double t = xa;
+        xa = xb;
+        xb = t;
+    }
+
+    float* cells = &coverage.cells[(size_t)row * (size_t)(coverage.width + 2)];
+    double span = xb - xa;
+    int first_cell = (int)std::floor(xa);
+    int last_cell = (int)std::floor(xb);
+    if (last_cell > first_cell && (double)last_cell == xb)
+    {
+        last_cell--;
+    }
+
+    for (int cell = first_cell; cell <= last_cell; cell++)
+    {
+        double sa = std::fmax(xa, (double)cell);
+        double sb = std::fmin(xb, (double)cell + 1.0);
+        double part = span > 0.0 ? dy * (sb - sa) / span : dy;
+        double middle = (sa + sb) * 0.5 - cell;
+        cells[cell] += (float)(part * (1.0 - middle));
+        cells[cell + 1] += (float)(part * middle);
+    }
+}
+
+// 1 where there is no mask, else the mask's value (0 outside its area).
+static double mask_value(const Clip& clip, int x, int y)
+{
+    if (clip.mask == nullptr)
+    {
+        return 1.0;
+    }
+    const IntRect& area = clip.mask_rect;
+    if (x < area.x0 || x >= area.x1 || y < area.y0 || y >= area.y1)
+    {
+        return 0.0;
+    }
+    size_t index = (size_t)(y - area.y0) * (size_t)(area.x1 - area.x0) + (size_t)(x - area.x0);
+    return clip.mask[index] / 255.0;
+}
+
+static float coverage_from_winding(float winding, FillRule rule)
+{
+    float magnitude = std::fabs(winding);
+    if (rule == FillRule::NONZERO)
+    {
+        return magnitude > 1.0f ? 1.0f : magnitude;
+    }
+
+    // Even-odd: 0 outside, 1 inside, 0 again where two layers overlap.
+    float wrapped = std::fmod(magnitude, 2.0f);
+    return wrapped > 1.0f ? 2.0f - wrapped : wrapped;
+}

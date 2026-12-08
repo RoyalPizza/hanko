@@ -11,6 +11,9 @@
 #include "pdf/pdf_parser.hpp"
 #include "pdf/pdf_serialize.hpp"
 #include "pdf/pdf_writer.hpp"
+#include "render/geometry.hpp"
+#include "render/pdf_render.hpp"
+#include "render/stroke.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -50,6 +53,11 @@ static std::string build_classic_pdf();
 static std::string build_xref_stream_pdf(bool hybrid);
 static void test_hybrid_document(TestRun& run);
 static void test_stale_xref_entry(TestRun& run);
+static void test_render(TestRun& run);
+static std::string build_page_pdf(const std::string& content, int rotate,
+                                  const std::string& form_content);
+static void test_render_review_fixes(TestRun& run);
+static bool pixel_is(const Bitmap& bitmap, int x, int y, uint8_t r, uint8_t g, uint8_t b);
 static void pdf_begin(TestPdf& pdf);
 static void pdf_add_object(TestPdf& pdf, int number, const std::string& body);
 static void pdf_add_stream(TestPdf& pdf, int number, const std::string& dictionary,
@@ -71,6 +79,8 @@ int tests_run()
     test_broken_xref(run);
     test_hybrid_document(run);
     test_stale_xref_entry(run);
+    test_render(run);
+    test_render_review_fixes(run);
     test_update(run, build_classic_pdf(), false, "update (xref table)");
     test_update(run, build_xref_stream_pdf(false), true, "update (xref stream)");
     test_update(run, build_xref_stream_pdf(true), false, "update (hybrid)");
@@ -442,6 +452,85 @@ static void test_stale_xref_entry(TestRun& run)
     check(run, content->type == PdfType::STREAM, "stale entry: object found by scanning");
 }
 
+// A red rectangle and a blue vertical line on a 100 x 100 point page, rendered at 72 dpi (one
+// pixel per point), upright and rotated.
+static void test_render(TestRun& run)
+{
+    std::string content = "1 0 0 rg 10 20 50 30 re f 0 0 1 RG 4 w 80 10 m 80 90 l S";
+
+    PdfDocument upright;
+    upright.data = to_bytes(build_page_pdf(content, 0, ""));
+    check(run, pdf_document_load(upright), "render: page loads");
+    RenderCache cache;
+    Bitmap bitmap;
+    pdf_render_page(upright, cache, 0, 72.0, IntRect{ 0, 0, 100, 100 }, true, bitmap);
+    check(run, bitmap.width == 100 && bitmap.height == 100, "render: bitmap size");
+    // y is flipped: user y 35 is pixel row 100 - 35 = 65.
+    check(run, pixel_is(bitmap, 35, 65, 255, 0, 0), "render: inside the rectangle is red");
+    check(run, pixel_is(bitmap, 5, 5, 255, 255, 255), "render: outside is white");
+    check(run, pixel_is(bitmap, 80, 50, 0, 0, 255), "render: stroke is blue");
+    check(run, pixel_is(bitmap, 85, 50, 255, 255, 255), "render: stroke is 4 points wide");
+
+    // Rotate 90 (clockwise): user (x, y) lands on pixel (y, x).
+    PdfDocument rotated;
+    rotated.data = to_bytes(build_page_pdf(content, 90, ""));
+    check(run, pdf_document_load(rotated), "render: rotated page loads");
+    RenderCache rotated_cache;
+    pdf_render_page(rotated, rotated_cache, 0, 72.0, IntRect{ 0, 0, 100, 100 }, true, bitmap);
+    check(run, pixel_is(bitmap, 35, 35, 255, 0, 0), "render: rotated rectangle");
+    check(run, pixel_is(bitmap, 35, 65, 255, 255, 255), "render: rotated outside");
+    check(run, pixel_is(bitmap, 50, 80, 0, 0, 255), "render: rotated stroke");
+
+    // Rendering a region gives the same pixels as the full page, shifted.
+    Bitmap region;
+    pdf_render_page(upright, cache, 0, 72.0, IntRect{ 30, 60, 40, 70 }, true, region);
+    check(run, region.width == 10 && region.height == 10 && pixel_is(region, 5, 5, 255, 0, 0),
+          "render: region");
+
+    int width = 0;
+    int height = 0;
+    pdf_render_page_size(rotated.pages[0], 144.0, width, height);
+    check(run, width == 200 && height == 200, "render: page size at 144 dpi");
+}
+
+static void test_render_review_fixes(TestRun& run)
+{
+    // A form whose content pops more than it pushed must not escape its BBox clip or change the
+    // page's state afterwards.
+    std::string content = "q /Fm0 Do Q 0 1 0 rg 60 60 10 10 re f";
+    std::string form = "Q Q 0 0 1 rg 0 0 100 100 re f";
+    PdfDocument document;
+    document.data = to_bytes(build_page_pdf(content, 0, form));
+    check(run, pdf_document_load(document), "form: page loads");
+    RenderCache cache;
+    Bitmap bitmap;
+    pdf_render_page(document, cache, 0, 72.0, IntRect{ 0, 0, 100, 100 }, true, bitmap);
+    check(run, pixel_is(bitmap, 25, 75, 0, 0, 255), "form: draws inside its BBox");
+    check(run, pixel_is(bitmap, 75, 75, 255, 255, 255), "form: extra Q can't escape the BBox");
+    check(run, pixel_is(bitmap, 65, 35, 0, 255, 0), "form: page state intact after the form");
+
+    // [3] 3 d: an odd array repeats (3 on, 3 off) and a phase of 3 starts in the gap.
+    StrokeStyle style;
+    style.width = 1.0;
+    style.dashes = { 3.0 };
+    style.dash_phase = 3.0;
+    Polyline line;
+    line.points = { { 0.0, 0.0 }, { 12.0, 0.0 } };
+    std::vector<Polyline> polygons;
+    stroke_polylines({ line }, style, 0.1, polygons);
+    double first_x = 1e9;
+    for (const Point& p : polygons.empty() ? std::vector<Point>{} : polygons[0].points)
+    {
+        first_x = p.x < first_x ? p.x : first_x;
+    }
+    check(run, polygons.size() == 2 && first_x > 2.9 && first_x < 3.1,
+          "dash: odd array with phase starts in a gap");
+
+    Matrix stretched = { 100.0, 0.0, 0.0, 0.01, 0.0, 0.0 };
+    double smallest = matrix_min_scale(stretched);
+    check(run, smallest > 0.0099 && smallest < 0.0101, "matrix: smallest scale");
+}
+
 // Appends a new object and changes the page, then reopens the result.
 static void test_update(TestRun& run, const std::string& pdf, bool expect_xref_stream,
                         const char* name)
@@ -641,6 +730,57 @@ static std::string build_xref_stream_pdf(bool hybrid)
     snprintf(tail, sizeof(tail), "startxref\n%zu\n%%%%EOF\n", xref_offset);
     pdf.text += tail;
     return pdf.text;
+}
+
+// One page, 100 x 100 points, with the given content and rotation. If form_content isn't
+// empty, the page also has a form XObject /Fm0 with that content and BBox [0 0 50 50].
+static std::string build_page_pdf(const std::string& content, int rotate,
+                                  const std::string& form_content)
+{
+    bool has_form = !form_content.empty();
+    TestPdf pdf;
+    pdf_begin(pdf);
+    pdf_add_object(pdf, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    pdf_add_object(pdf, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    char page[200];
+    snprintf(page, sizeof(page),
+             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Rotate %d /Contents 4 0 R "
+             "/Resources << %s >> >>",
+             rotate, has_form ? "/XObject << /Fm0 5 0 R >>" : "");
+    pdf_add_object(pdf, 3, page);
+    pdf_add_stream(pdf, 4, "", to_bytes(content));
+    if (has_form)
+    {
+        pdf_add_stream(pdf, 5, "/Type /XObject /Subtype /Form /BBox [0 0 50 50]",
+                       to_bytes(form_content));
+    }
+
+    size_t count = pdf.offsets.size();
+    size_t xref_offset = pdf.text.size();
+    char line[96];
+    snprintf(line, sizeof(line), "xref\n0 %zu\n0000000000 65535 f\r\n", count);
+    pdf.text += line;
+    for (size_t number = 1; number < count; number++)
+    {
+        snprintf(line, sizeof(line), "%010zu 00000 n\r\n", pdf.offsets[number]);
+        pdf.text += line;
+    }
+    snprintf(line, sizeof(line), "trailer\n<< /Size %zu /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
+             count, xref_offset);
+    pdf.text += line;
+    return pdf.text;
+}
+
+// Exact match: the test shapes are aligned to whole pixels, so their insides have full
+// coverage.
+static bool pixel_is(const Bitmap& bitmap, int x, int y, uint8_t r, uint8_t g, uint8_t b)
+{
+    if (x < 0 || y < 0 || x >= bitmap.width || y >= bitmap.height)
+    {
+        return false;
+    }
+    const uint8_t* pixel = &bitmap.pixels[((size_t)y * (size_t)bitmap.width + (size_t)x) * 4];
+    return pixel[0] == r && pixel[1] == g && pixel[2] == b;
 }
 
 static void pdf_begin(TestPdf& pdf)
