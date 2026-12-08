@@ -1,4 +1,4 @@
-#include "commands.hpp"
+#include "cli/commands.hpp"
 
 #include "file.hpp"
 #include "log.hpp"
@@ -9,7 +9,7 @@
 #include "pdf/pdf_writer.hpp"
 #include "render/bitmap.hpp"
 #include "render/pdf_render.hpp"
-#include "tests.hpp"
+#include "cli/tests.hpp"
 
 #include <ctime>
 

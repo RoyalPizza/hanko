@@ -1,4 +1,4 @@
-#include "tests.hpp"
+#include "cli/tests.hpp"
 
 #include "compress/checksum.hpp"
 #include "compress/deflate.hpp"

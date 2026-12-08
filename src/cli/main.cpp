@@ -1,4 +1,4 @@
-#include "commands.hpp"
+#include "cli/commands.hpp"
 #include "log.hpp"
 #include "utf8.hpp"
 

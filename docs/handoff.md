@@ -7,12 +7,14 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- Milestones 0, 1, 2 done and committed (`2be1ec3`, `340f364`, `bfd22bd`). Each milestone got a
-  code review (code-review skill, medium) and all findings were fixed before committing.
+- Milestones 0-3 done and committed. Each milestone got a code review (code-review skill,
+  medium) and all findings were fixed before committing.
 - The owner asked (2026-12-08): build the rest of the app; after each milestone, review and
   commit.
-- Open owner checks: Foxit check of `annotate` output (M1) and of `render` output (M2).
-- Next: Milestone 3 (viewer GUI with Dear ImGui v1.93.1).
+- Open owner checks: Foxit check of `annotate` output (M1) and of `render` output (M2); try the
+  viewer (`bin\pdf-gui.exe`).
+- Next: Milestone 4 (stamps), designed in `docs/design.md`. Two owner questions there (author
+  name, markups for others) are answered with defaults that Settings can change.
 
 ## Repo state
 
@@ -22,9 +24,9 @@ Last updated: 2026-12-08.
 .clang-format       the standard's formatting; run clang-format -i after edits
 build.bat           debug / "release" build, finds MSVC via vswhere
 compile_flags.txt   clangd flags, keep in step with build.bat
-src/main.cpp        wmain, command dispatch
-src/commands.*      CLI commands: info, dump, annotate, test
-src/tests.*         built-in tests (pdf test), incl. in-memory test PDFs
+src/cli/            pdf.exe: main (dispatch), commands (info dump annotate render test), tests
+src/gui/            pdf-gui.exe: gui_main (window, D3D11, menus), viewer (layout, zoom), texture
+third-party/imgui/  Dear ImGui v1.93.1 core + Win32/DX11 backends (version.txt)
 src/log.*           log_info/warning/error (stderr), log_output/_bytes (stdout)
 src/utf8.*          UTF-8 <-> UTF-16 at the Windows edge
 src/file.*          file_read_all, file_write_all (temp + MoveFileExW), file_same
@@ -55,6 +57,7 @@ Git repo on `main`, one commit, no remote.
 
 - `.\build.bat` (debug) or `.\build.bat release`, by full path from PowerShell.
 - `bin\pdf.exe test`: 108 checks, must all pass.
+- `bin\pdf-gui.exe <file> [--zoom percent] [--page n] --screenshot out.bmp`: viewer check.
 - `bin\pdf.exe render <file> <page> <out.bmp> [dpi]`; view BMPs by converting to PNG.
 - `bin\pdf.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.
 - `bin\pdf.exe annotate <in> <out> [page]`: never on an original; refuses `out == in`.

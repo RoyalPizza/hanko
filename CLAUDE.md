@@ -35,10 +35,12 @@ The overrides below win over the standard.
 
 ## Layout
 ```
-src/            all source (.hpp/.cpp)
+src/            shared source (.hpp/.cpp): pdf/, render/, font/, compress/, log, file, utf8
+src/cli/        command-line program bin\pdf.exe: main, commands, tests
+src/gui/        viewer bin\pdf-gui.exe: gui_main, viewer, texture (Dear ImGui + D3D11)
 bin/            build output (generated, gitignored)
 obj/            .obj files (generated, gitignored)
-third-party/    imgui/ only
+third-party/    imgui/ only (v1.93.1 core + Win32/DX11 backends, see version.txt)
 docs/           design.md, TASKS.md, handoff.md, findings (kebab-case.md)
 samples/        real PDFs for testing. Read-only: stamp copies, never the originals
 build.bat
@@ -47,7 +49,11 @@ CLAUDE.md
 ```
 
 ## Building
-- `build.bat` for a debug build, `build.bat release` for an optimized one.
+- `build.bat` for a debug build, `build.bat release` for an optimized one. Builds both
+  `bin\pdf.exe` (CLI) and `bin\pdf-gui.exe` (viewer).
+- The viewer is checked without a person: `pdf-gui.exe <file> [--zoom percent] [--page n]
+  --screenshot out.bmp` opens the file, draws a few frames, saves the window and exits. It logs
+  to `bin\pdf-gui.log`.
 - C++20, `/W4 /WX`, plus `/we4062` so a `switch` on an enum must handle every member.
 - After editing, run `clang-format -i` on the changed files in `src/`.
 - `bin\pdf.exe test` runs the built-in tests. Run it after every change; it must pass.

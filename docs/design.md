@@ -184,6 +184,74 @@ One major feature at a time, each its own milestone: stamps (text, date, initial
 ink), markup list, and whatever comes next. Each feature is designed in this doc before it is
 built.
 
+### Milestone 4: Stamps
+
+What the sample showed (`sample-findings.md`): dates and values are text markups (FreeText),
+initials and signatures are pen strokes (Ink). So "stamps" here are those two kinds.
+
+**Markups written** (standard keys only, any viewer shows them):
+
+| Kind | `/Subtype` | Content | Appearance |
+| --- | --- | --- | --- |
+| Text, date | `FreeText` | `/Contents` text, `/DA` font and colour | Helvetica text, one line |
+| Initials, signature | `Ink` | `/InkList` strokes in page coordinates | Round-capped strokes |
+
+Every markup gets `/T` (author), `/Subj` (template name), `/CreationDate` and `/M`, `/NM`,
+`/F 4` (print), `/P`, `/C` (colour) and an `/AP /N` appearance stream. `/CreationDate` is the
+moment the markup was placed. `/M` is the same, or the time it was last moved before saving.
+
+**Rotated pages:** markups are placed where the user clicks on the screen and must read
+upright. Screen positions go through the inverse of the page-to-pixel matrix into page space.
+A text appearance gets `/Matrix` = rotation by the page's `/Rotate` (counter-clockwise), so it
+is upright on screen; its `/Rect` is the box that results. Ink strokes are converted point by
+point, so they need no matrix.
+
+**Templates:** `pdf-stamps.ini` next to the exe, hand-parsed INI, one `[stamp]` section each:
+
+```
+[stamp]
+name = Date
+kind = text          ; text or ink
+text = {date}        ; {date}, {time} and {author} are filled in when placed
+size = 8             ; font size in points (text); height in points (ink)
+color = 0255D6
+
+[stamp]
+name = My Initials
+kind = ink
+size = 30
+color = 0000FF
+width = 1.5          ; line width in points
+stroke = 0.1 0.2 0.15 0.25 ...   ; one line per stroke, x y pairs, 0..1 of the box height
+```
+
+Default templates when the file doesn't exist: Date, Text (asks for the text), Check mark.
+Initials and signatures are drawn in the app (Stamps > Draw New...) with the mouse or a pen,
+then saved as a template.
+
+**Settings:** `pdf.ini` next to the exe: `author` (default: the Windows user name) and
+`date_format` (default `M-D-YYYY`, like the sample's `12-8-2026`). Edit > Settings changes them.
+
+**In the viewer:**
+- Stamp palette on the left: the templates. Pick one, click on a page to place it.
+- Placed markups stay pending until saved: drawn over the page, can be dragged to move or
+  deleted with Delete. File > Save (Ctrl+S) writes them all as one incremental update to the same
+  file; File > Save As writes a copy. After saving, the file is reopened from disk.
+- Closing or opening another file with unsaved markups asks first.
+- Markup list (View > Markups): every markup in the file plus pending ones: page, kind, subject,
+  author, created, modified. Clicking one goes to its page.
+- Deleting saved markups is not part of this milestone.
+
+**Code:** shared modules `ini`, `settings`, `stamp_template`, `markup` (builds the annotation
+objects and appearance streams, adds them to an update), so the CLI can test writing:
+`pdf stamp <in> <out> <page> <x> <y> <template name> [text]`. GUI module `stamp_tools` for the
+palette, pending markups, drawing and the markup list.
+
+Defaults chosen without the owner (open questions 1 and 2 below): the author is one name from
+Settings, used for every markup, the Windows user name until changed; a markup placed "for"
+someone else (e.g. a colleague's initials) still carries the person who placed it, because `/T` is who
+made the markup.
+
 ### Final milestone: Move to the bun repo
 
 The owner creates a GitHub repo `bun` and clones it to `D:\royal-git\bun`. The whole project

@@ -75,14 +75,14 @@ next. Milestones are described in `design.md`.
 
 ## Milestone 3: Viewer GUI
 
-- [ ] Vendor Dear ImGui (source) in `third-party/imgui/`, built at `/W0` as external
-- [ ] Window, D3D11 device, main loop (ImGui Win32 + DX11 backends)
-- [ ] Open file (dialog and command-line argument)
-- [ ] Page as texture, scroll and pan
-- [ ] Zoom: scaled old texture, then re-render
-- [ ] Render only the visible area at high zoom
-- [ ] Page navigation for multi-page files
-- [ ] Done check: the sample opens and reads comfortably at any zoom
+- [x] Vendor Dear ImGui (source) in `third-party/imgui/`, built at `/W0` as external
+- [x] Window, D3D11 device, main loop (ImGui Win32 + DX11 backends)
+- [x] Open file (dialog and command-line argument)
+- [x] Page as texture, scroll and pan
+- [x] Zoom: scaled old texture, then re-render
+- [x] Render only the visible area at high zoom
+- [x] Page navigation for multi-page files
+- [x] Done check: the sample opens and reads comfortably at any zoom
 
 ## Milestone 4+: Features
 
@@ -148,3 +148,17 @@ Things learned while doing the tasks above.
   odd dash arrays repeat (`[3]` = 3 on 3 off), Type 3 fonts skipped with FontMatrix widths, no
   Mac-cmap guessing for substitute fonts, `render` timing with C `clock()` (no Windows timing
   APIs outside the allowed uses).
+- M3: Two executables: `pdf.exe` (CLI) and `pdf-gui.exe` (viewer, /SUBSYSTEM:WINDOWS). Shared code
+  compiles once; ImGui compiles at /W0 with /external:I.
+- M3: GUI test hook: `--screenshot out.bmp` (with `--zoom`, `--page`) saves the back buffer and
+  exits; checked at fit width, 40%, 500% (partial rendering), and a 3-page file with a rotated
+  page at 30% and page 2.
+- M3: Page textures: whole page if it fits 4096 x 4096, else the visible part plus up to half a
+  view on each side (always containing the visible part). After a zoom, one page re-renders per
+  frame; the others show their old texture scaled until their turn.
+- M3: `far` is a Windows macro (windef.h); don't use it as a name.
+- M3 review fixes: 4096 window centred on the visible part (wide windows re-rendered every
+  frame), no panning from the scrollbars, failed textures aren't retried every frame, long log
+  messages aren't cut at 4 KB, build.bat scans src recursively and fails on duplicate file names,
+  zero-size pages don't produce NaN scroll, per-monitor DPI (WM_DPICHANGED, GetDpiForWindow),
+  Ctrl+wheel zooms one step per whole wheel notch (touchpads).
