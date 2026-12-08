@@ -276,3 +276,4 @@ Things learned while doing the tasks above.
   display points (zoom or scroll during a drag is fine). Left as they are: `--test-resize` with
   an unknown handle only logs; a file name containing "##" shows cut short in its tab (ImGui
   hides the rest of a label after "##").
+- Settings: menu only (Tools > Settings); the toolbar's gear button is gone (owner, 2026-12-08).

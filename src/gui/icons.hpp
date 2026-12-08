@@ -15,6 +15,5 @@
 #define ICON_ZOOM_IN "\xEF\x80\x8E"   // magnifying-glass-plus, U+F00E
 #define ICON_FIT_WIDTH "\xEF\x81\xBE" // arrows-left-right, U+F07E
 #define ICON_STAMP "\xEF\x96\xBF"     // stamp, U+F5BF
-#define ICON_SETTINGS "\xEF\x80\x93"  // gear, U+F013
 #define ICON_LOCKED "\xEF\x80\xA3"    // lock, U+F023
 #define ICON_UNLOCKED "\xEF\x8F\x81"  // lock-open, U+F3C1

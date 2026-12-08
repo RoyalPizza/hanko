@@ -236,8 +236,8 @@ placed. Select markups, right click, **Save as stamp...**, give it a name.
 Delete and rename from the context menu.
 
 **Settings and stamps file:** `%APPDATA%\Hanko\hanko.ini` (author, date format) and
-`%APPDATA%\Hanko\stamps.ini`. Edit > Settings changes the settings. The author defaults to the
-Windows user name; the date format to `M-D-YYYY`.
+`%APPDATA%\Hanko\stamps.ini`. Tools > Settings changes the settings (menu only, not the
+toolbar). The author defaults to the Windows user name; the date format to `M-D-YYYY`.
 
 **Markup times:** `/CreationDate` is when a markup was placed; `/M` when it was last changed.
 Both come from the system clock and can't be edited.

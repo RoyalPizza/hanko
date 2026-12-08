@@ -735,13 +735,6 @@ static void draw_toolbar()
     }
     ImGui::SetItemTooltip("Markups already in the file are read-only unless this is unlocked");
     ImGui::EndDisabled();
-
-    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
-    if (ImGui::Button(ICON_SETTINGS))
-    {
-        gui.tools.show_settings = true;
-    }
-    ImGui::SetItemTooltip("Settings: author and date format");
     ImGui::Dummy(ImVec2(0.0f, style.ItemSpacing.y));
 }
 
