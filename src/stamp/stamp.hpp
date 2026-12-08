@@ -1,0 +1,59 @@
+#pragma once
+
+#include "font/pdf_font.hpp"
+#include "ini.hpp"
+#include "render/bitmap.hpp"
+#include "settings.hpp"
+#include "stamp/markup.hpp"
+
+#include <ctime>
+#include <string>
+#include <vector>
+
+// Stamps: saved groups of markups (text, ink, lines), placed together with one click. Text in a
+// stamp may contain {date}, {time} and {author}, filled in when it is placed. Kept in
+// %APPDATA%\Hanko\stamps.ini: a [stamp] section with its name, then one [markup] section per
+// markup.
+
+struct Stamp
+{
+    std::string name;
+    // Positions relative to the stamp's top-left corner, in display points. Each markup's own
+    // page, author and times are ignored; placing sets them.
+    std::vector<Markup> markups;
+};
+
+// The stamps file in the app's AppData folder.
+std::string stamps_path();
+
+// The stamps used when there is no file yet: Date and Check mark.
+void stamps_default(std::vector<Stamp>& stamps);
+
+// Reads stamps from an INI file. Returns false if there are none.
+bool stamps_from_ini(const IniFile& file, std::vector<Stamp>& stamps);
+
+// The stamps as INI sections.
+void stamps_to_ini(const std::vector<Stamp>& stamps, IniFile& file);
+
+// Reads stamps from path. Returns false if the file doesn't exist or has no stamps.
+bool stamps_load(const std::string& path, std::vector<Stamp>& stamps);
+
+// Writes stamps to path. Logs and returns false on failure.
+bool stamps_save(const std::string& path, const std::vector<Stamp>& stamps);
+
+// text with {date}, {time} and {author} filled in for the moment when.
+std::string stamp_fill_text(const std::string& text, const Settings& settings, time_t when);
+
+// The stamp's markups as placed at time when, centred on the display point (x, y) of a page:
+// placeholders filled in, text measured, subject set to the stamp's name.
+void stamp_place(const Stamp& stamp, const Settings& settings, time_t when, size_t page_index,
+                 double x, double y, const PdfFont& font, std::vector<Markup>& out);
+
+// A stamp made from markups, moved so their joint top-left corner is the stamp's corner. Text
+// equal to the date when in the settings' format becomes {date}, so the stamp stays current.
+void stamp_from_markups(const std::string& name, const std::vector<Markup>& markups,
+                        const Settings& settings, time_t when, Stamp& stamp);
+
+// Draws the stamp as it would be placed now, for previews, into a transparent bitmap.
+void stamp_draw(const Stamp& stamp, const Settings& settings, PdfFont& font,
+                double pixels_per_point, Bitmap& bitmap);

@@ -2,17 +2,17 @@
 
 #include "font/pdf_font.hpp"
 #include "pdf/pdf_document.hpp"
+#include "render/bitmap.hpp"
 #include "render/geometry.hpp"
 #include "render/raster.hpp"
-#include "settings.hpp"
-#include "stamp/stamp_template.hpp"
 
 #include <ctime>
 #include <string>
 #include <vector>
 
-// Markups we place: text (FreeText) and pen strokes (Ink), written as standard annotations
-// with appearance streams (ISO 32000-1 §12.5.6.6, §12.5.6.13), so any viewer shows them.
+// Markups we place: text (FreeText), pen strokes (Ink) and straight lines (Line), written as
+// standard annotations with appearance streams (ISO 32000-1 §12.5.6.6, §12.5.6.7, §12.5.6.13),
+// so any viewer shows them.
 //
 // Positions are in "display points": points on the page as it is shown, origin at the top-left
 // corner, y down, after /Rotate. Writing converts them to the page's own coordinates, so a
@@ -22,25 +22,28 @@ enum class MarkupKind
 {
     TEXT,
     INK,
+    LINE,
 };
 
 struct Markup
 {
     MarkupKind kind = MarkupKind::TEXT;
     size_t page_index = 0;
-    std::string subject; // the template name
+    std::string subject; // e.g. the stamp's name, or "Text"
     std::string author;
     time_t created = 0;  // when it was placed
-    time_t modified = 0; // when it was last moved (same as created if never)
+    time_t modified = 0; // when it was last changed (same as created if never)
     std::string text;    // TEXT, UTF-8
     double font_size = 10.0;
     Color color;
-    double line_width = 1.5; // INK
+    double line_width = 1.5; // INK and LINE
     double x = 0.0;          // box, in display points
     double y = 0.0;
     double width = 0.0;
     double height = 0.0;
-    std::vector<std::vector<Point>> strokes; // INK: display points relative to (x, y)
+    // INK: one or more strokes; LINE: one stroke of two points. Display points relative to
+    // (x, y).
+    std::vector<std::vector<Point>> strokes;
 };
 
 // A change to a markup that was already in the file: moved by (move_x, move_y) display points,
@@ -58,11 +61,23 @@ struct MarkupChange
 // The font text markups are measured and drawn with: Helvetica (Arial on Windows).
 bool markup_load_font(FontFiles& files, PdfFont& font);
 
-// A new markup from a template, centred on the display point (x, y) of a page. text is used
-// for templates that ask for it; others fill in their own text.
-void markup_from_template(const StampTemplate& stamp, const std::string& text,
-                          const Settings& settings, time_t when, size_t page_index, double x,
-                          double y, const PdfFont& font, Markup& markup);
+// Sets a text markup's width and height from its text and font size.
+void markup_fit_text(Markup& markup, const PdfFont& font);
+
+// Sets an ink or line markup's box to the bounds of its strokes (plus half the line width),
+// moving the strokes so the box starts at (x, y).
+void markup_fit_strokes(Markup& markup);
+
+// Draws the markup as it will look once saved, into a transparent bitmap covering its box at
+// pixels_per_point. area is where that bitmap goes, in display pixels (display points times
+// pixels_per_point).
+void markup_draw(const Markup& markup, PdfFont& font, double pixels_per_point, Bitmap& bitmap,
+                 IntRect& area);
+
+// Reads an existing annotation back as a Markup (FreeText, Ink and Line). Returns false for
+// other kinds.
+bool markup_from_annotation(PdfDocument& document, size_t page_index, const PdfObject& annotation,
+                            Markup& markup);
 
 // Writes new markups and changes to existing ones as one incremental update (the whole new
 // file in out). A moved markup gets /M set to changed_at. Logs and returns false if it can't,

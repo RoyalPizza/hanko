@@ -18,7 +18,7 @@
 #include "pdf/pdf_date.hpp"
 #include "settings.hpp"
 #include "stamp/markup.hpp"
-#include "stamp/stamp_template.hpp"
+#include "stamp/stamp.hpp"
 
 #include <ctime>
 
@@ -67,6 +67,7 @@ static std::string build_page_pdf(const std::string& content, int rotate,
 static void test_render_review_fixes(TestRun& run);
 static void test_stamps(TestRun& run);
 static void test_markup_write(TestRun& run);
+static void test_lines_and_stamps(TestRun& run);
 static int count_ink(const Bitmap& bitmap, int x0, int y0, int x1, int y1);
 static bool pixel_is(const Bitmap& bitmap, int x, int y, uint8_t r, uint8_t g, uint8_t b);
 static void pdf_begin(TestPdf& pdf);
@@ -94,6 +95,7 @@ int tests_run()
     test_render_review_fixes(run);
     test_stamps(run);
     test_markup_write(run);
+    test_lines_and_stamps(run);
     test_update(run, build_classic_pdf(), false, "update (xref table)");
     test_update(run, build_xref_stream_pdf(false), true, "update (xref stream)");
     test_update(run, build_xref_stream_pdf(true), false, "update (hybrid)");
@@ -548,30 +550,32 @@ static void test_render_review_fixes(TestRun& run)
 static void test_stamps(TestRun& run)
 {
     IniFile ini;
-    ini_parse("\xEF\xBB\xBF; comment\n[stamp]\nname = A\nstroke = 0 0 1 1\nstroke = 0.5 0.5\r\n"
-              "[stamp]\nname = B ; trailing comment\n",
+    ini_parse("\xEF\xBB\xBF; comment\n[stamp]\nname = A\n[markup]\nkind = ink\n"
+              "stroke = 0 0 1 1\nstroke = 0.5 0.5\r\n[stamp]\nname = B ; trailing comment\n",
               ini);
-    check(run, ini.sections.size() == 2 && ini_get(ini, 1, "name", "") == "B",
+    check(run, ini.sections.size() == 3 && ini_get(ini, 2, "name", "") == "B",
           "ini: byte order mark, comments, repeated sections");
 
-    std::vector<StampTemplate> templates;
+    std::vector<Stamp> stamps;
     check(run,
-          stamp_templates_from_ini(ini, templates) && templates.size() == 2 &&
-              templates[0].strokes.size() == 2 && templates[0].strokes[1].size() == 1,
-          "templates: repeated stroke keys");
+          stamps_from_ini(ini, stamps) && stamps.size() == 2 && stamps[0].markups.size() == 1 &&
+              stamps[0].markups[0].strokes.size() == 2 &&
+              stamps[0].markups[0].strokes[1].size() == 1 && stamps[1].markups.empty(),
+          "stamps: markups belong to the stamp before them, repeated stroke keys");
 
-    std::vector<StampTemplate> defaults;
-    stamp_templates_default(defaults);
+    std::vector<Stamp> defaults;
+    stamps_default(defaults);
     IniFile written;
-    stamp_templates_to_ini(defaults, written);
+    stamps_to_ini(defaults, written);
     IniFile reread;
     ini_parse(ini_format(written), reread);
-    std::vector<StampTemplate> again;
+    std::vector<Stamp> again;
     check(run,
-          stamp_templates_from_ini(reread, again) && again.size() == defaults.size() &&
-              again[1].ask && again[2].kind == StampKind::INK && again[2].strokes.size() == 1 &&
-              again[2].strokes[0].size() == 3,
-          "templates: round trip of the defaults");
+          stamps_from_ini(reread, again) && again.size() == defaults.size() &&
+              again[0].markups[0].text == "{date}" &&
+              again[1].markups[0].kind == MarkupKind::INK &&
+              again[1].markups[0].strokes[0].size() == 3,
+          "stamps: round trip of the defaults");
 
     struct tm moment = {};
     moment.tm_year = 2026 - 1900;
@@ -609,15 +613,16 @@ static void test_markup_write(TestRun& run)
     PdfFont font;
     check(run, markup_load_font(files, font), "markup: text font loads");
 
-    std::vector<StampTemplate> defaults;
-    stamp_templates_default(defaults);
+    std::vector<Stamp> defaults;
+    stamps_default(defaults);
     Settings settings;
     settings.author = "Tester";
     time_t when = time(nullptr);
-    Markup text;
-    Markup ink;
-    markup_from_template(defaults[0], "", settings, when, 0, 50.0, 25.0, font, text);
-    markup_from_template(defaults[2], "", settings, when, 0, 50.0, 70.0, font, ink);
+    std::vector<Markup> placed;
+    stamp_place(defaults[0], settings, when, 0, 50.0, 25.0, font, placed);
+    Markup text = placed[0];
+    stamp_place(defaults[1], settings, when, 0, 50.0, 70.0, font, placed);
+    Markup ink = placed[0];
 
     std::vector<uint8_t> out;
     check(run, markup_write(document, { text, ink }, {}, when, out), "markup: writes");
@@ -707,6 +712,107 @@ static void test_markup_write(TestRun& run)
           pdf_dictionary_get(*moved, "M")->text == later_date &&
               pdf_dictionary_get(*moved, "CreationDate")->text != later_date,
           "markup change: modified date set, created date kept");
+}
+
+// Lines, reading markups back, stamps made from markups, and drawing them.
+static void test_lines_and_stamps(TestRun& run)
+{
+    PdfDocument document;
+    document.data = to_bytes(build_page_pdf("", 90, ""));
+    check(run, pdf_document_load(document), "lines: page loads");
+    FontFiles files;
+    PdfFont font;
+    markup_load_font(files, font);
+    time_t when = time(nullptr);
+
+    Markup line;
+    line.kind = MarkupKind::LINE;
+    line.subject = "Line";
+    line.author = "Tester";
+    line.created = when;
+    line.modified = when;
+    line.line_width = 2.0;
+    line.color = { 1.0, 0.0, 0.0 };
+    line.strokes.push_back({ { 10.0, 20.0 }, { 60.0, 20.0 } });
+    markup_fit_strokes(line);
+    check(run, std::fabs(line.x - 9.0) < 0.001 && std::fabs(line.width - 52.0) < 0.001,
+          "lines: box from the strokes plus half the pen");
+
+    Markup text;
+    text.kind = MarkupKind::TEXT;
+    text.text = "Checked";
+    text.font_size = 10.0;
+    text.color = { 0.0, 0.0, 1.0 };
+    text.x = 20.0;
+    text.y = 60.0;
+    text.created = when;
+    text.modified = when;
+    markup_fit_text(text, font);
+
+    std::vector<uint8_t> out;
+    check(run, markup_write(document, { line, text }, {}, when, out), "lines: writes");
+    PdfDocument written;
+    written.data = out;
+    check(run, pdf_document_load(written), "lines: result loads");
+    std::vector<PdfAnnotation> annotations;
+    pdf_page_annotations(written, 0, annotations);
+    check(run, annotations.size() == 2, "lines: two annotations");
+    if (annotations.size() != 2)
+    {
+        return;
+    }
+    check(run,
+          pdf_is_name(pdf_dictionary_get(*annotations[0].object, "Subtype"), "Line") &&
+              pdf_dictionary_get(*annotations[0].object, "L") != nullptr,
+          "lines: written as a Line annotation with /L");
+
+    // Read back as markups: same places (display points), same content.
+    Markup line_back;
+    Markup text_back;
+    check(run,
+          markup_from_annotation(written, 0, *annotations[0].object, line_back) &&
+              line_back.kind == MarkupKind::LINE && line_back.strokes.size() == 1 &&
+              std::fabs(line_back.x - line.x) < 0.01 && std::fabs(line_back.y - line.y) < 0.01 &&
+              std::fabs(line_back.line_width - 2.0) < 0.001,
+          "read back: line");
+    check(run,
+          markup_from_annotation(written, 0, *annotations[1].object, text_back) &&
+              text_back.kind == MarkupKind::TEXT && text_back.text == "Checked" &&
+              std::fabs(text_back.font_size - 10.0) < 0.001 && text_back.color.b > 0.99 &&
+              std::fabs(text_back.x - text.x) < 0.01,
+          "read back: text, size and colour from /DA");
+
+    // A stamp from markups: positions relative to their corner, today's date as {date}.
+    Settings settings;
+    settings.author = "Tester";
+    Markup dated = text;
+    dated.text = "Done " + settings_format_date(settings, when);
+    Stamp stamp;
+    stamp_from_markups("Mine", { line, dated }, settings, when, stamp);
+    check(run,
+          stamp.markups.size() == 2 && stamp.markups[1].text == "Done {date}" &&
+              std::fabs(stamp.markups[0].x) < 0.001,
+          "stamp from markups: relative positions and {date}");
+
+    std::vector<Markup> placed;
+    stamp_place(stamp, settings, when, 0, 100.0, 100.0, font, placed);
+    check(run,
+          placed.size() == 2 && placed[1].subject == "Mine" && placed[1].author == "Tester" &&
+              placed[1].text == dated.text,
+          "stamp placed: date filled in, subject and author set");
+
+    Bitmap bitmap;
+    IntRect area;
+    markup_draw(text, font, 2.0, bitmap, area);
+    int drawn = 0;
+    for (size_t i = 3; i < bitmap.pixels.size(); i += 4)
+    {
+        drawn += bitmap.pixels[i] > 0 ? 1 : 0;
+    }
+    check(run, bitmap.width > 0 && drawn > 20, "markup_draw: text drawn");
+    Bitmap preview;
+    stamp_draw(stamp, settings, font, 1.0, preview);
+    check(run, preview.width > 40 && preview.height > 10, "stamp_draw: preview size");
 }
 
 // Pixels in the rectangle that aren't white.

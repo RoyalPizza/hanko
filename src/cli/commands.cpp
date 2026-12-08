@@ -12,7 +12,7 @@
 #include "cli/tests.hpp"
 #include "settings.hpp"
 #include "stamp/markup.hpp"
-#include "stamp/stamp_template.hpp"
+#include "stamp/stamp.hpp"
 
 #include <cstdlib>
 #include <ctime>
@@ -30,7 +30,9 @@ constexpr int64_t DEFAULT_RENDER_DPI = 96;
 constexpr int64_t MIN_RENDER_DPI = 10;
 constexpr int64_t MAX_RENDER_DPI = 1200;
 constexpr int64_t MAX_RENDER_PIXELS = 200000000; // 800 MB of RGBA
-constexpr int64_t ANNOTATION_FLAG_PRINT = 4;     // §12.5.3, Table 165
+constexpr double TEXT_STAMP_SIZE = 10.0;
+constexpr Color TEXT_STAMP_COLOR = { 0.0, 0.0, 0.0 };
+constexpr int64_t ANNOTATION_FLAG_PRINT = 4; // §12.5.3, Table 165
 
 static bool parse_number(const std::string& text, int64_t& out);
 static bool parse_page_number(const PdfDocument& document, const std::string& text, size_t& index);
@@ -286,25 +288,38 @@ int command_stamp(const std::vector<std::string>& arguments)
         return EXIT_FAILED;
     }
 
-    std::vector<StampTemplate> templates;
-    if (!stamp_templates_load(stamp_templates_path(), templates))
+    // "text" places plain text; any other name is a stamp from the stamps file.
+    std::vector<Stamp> stamps;
+    if (!stamps_load(stamps_path(), stamps))
     {
-        stamp_templates_default(templates);
+        stamps_default(stamps);
     }
-    const StampTemplate* stamp = nullptr;
-    for (const StampTemplate& candidate : templates)
+    Stamp text_stamp;
+    const Stamp* stamp = nullptr;
+    if (arguments[5] == "text" && arguments.size() == 7)
     {
-        if (candidate.name == arguments[5])
+        Markup text;
+        text.kind = MarkupKind::TEXT;
+        text.text = arguments[6];
+        text.font_size = TEXT_STAMP_SIZE;
+        text.color = TEXT_STAMP_COLOR;
+        text_stamp.name = "Text";
+        text_stamp.markups.push_back(text);
+        stamp = &text_stamp;
+    }
+    for (const Stamp& candidate : stamps)
+    {
+        if (stamp == nullptr && candidate.name == arguments[5])
         {
             stamp = &candidate;
         }
     }
     if (stamp == nullptr)
     {
-        log_error("no stamp template named \"%s\"", arguments[5].c_str());
-        for (const StampTemplate& candidate : templates)
+        log_error("no stamp named \"%s\" (or use: text \"your text\")", arguments[5].c_str());
+        for (const Stamp& candidate : stamps)
         {
-            log_info("  template: %s", candidate.name.c_str());
+            log_info("  stamp: %s", candidate.name.c_str());
         }
         return EXIT_FAILED;
     }
@@ -330,12 +345,11 @@ int command_stamp(const std::vector<std::string>& arguments)
         return EXIT_FAILED;
     }
 
-    Markup markup;
-    std::string text = arguments.size() == 7 ? arguments[6] : "";
-    markup_from_template(*stamp, text, settings, time(nullptr), page_index, x, y, font, markup);
+    std::vector<Markup> placed;
+    time_t now = time(nullptr);
+    stamp_place(*stamp, settings, now, page_index, x, y, font, placed);
     std::vector<uint8_t> out;
-    if (!markup_write(document, { markup }, {}, time(nullptr), out) ||
-        !file_write_all(out_path, out))
+    if (!markup_write(document, placed, {}, now, out) || !file_write_all(out_path, out))
     {
         return EXIT_FAILED;
     }

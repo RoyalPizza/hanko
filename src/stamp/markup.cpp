@@ -7,10 +7,12 @@
 #include "pdf/pdf_text.hpp"
 #include "pdf/pdf_writer.hpp"
 #include "render/pdf_render.hpp"
+#include "render/stroke.hpp"
 #include "utf8.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 constexpr double DISPLAY_DPI = 72.0;         // display points: one unit per point
 constexpr double TEXT_PADDING = 0.2;         // of the font size, left and right
@@ -21,8 +23,14 @@ constexpr uint8_t UNKNOWN_CHARACTER = '?';
 constexpr double COLOR_PRECISION = 10000.0;
 constexpr const char* TEXT_FONT = "Helvetica";
 constexpr const char* TEXT_FONT_RESOURCE = "Helv";
+constexpr int DRAW_MARGIN = 2;         // pixels around a drawn markup for anti-aliasing
+constexpr double DRAW_TOLERANCE = 0.2; // pixels
+constexpr int64_t MAX_DRAW_PIXELS = 64LL * 1024 * 1024;
 
 static std::string win_ansi_bytes(const std::string& utf8);
+static void read_default_appearance(const std::string& text, Markup& markup);
+static bool read_number_array(PdfDocument& document, const PdfObject* object, double* values,
+                              size_t count);
 static double text_width(const PdfFont& font, const std::string& bytes, double size);
 static PdfObject number_array(const double* values, size_t count);
 static double color_component(double value);
@@ -32,8 +40,8 @@ static std::string number_text(double value);
 static void display_box_to_rect(const Markup& markup, const Matrix& to_page, double rect[4]);
 static void build_text(const Markup& markup, const PdfPage& page, const Matrix& to_page,
                        PdfUpdate& update, PdfObject& annotation);
-static void build_ink(const Markup& markup, const Matrix& to_page, PdfUpdate& update,
-                      PdfObject& annotation);
+static void build_strokes(const Markup& markup, const Matrix& to_page, PdfUpdate& update,
+                          PdfObject& annotation);
 static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
                                     const std::vector<int>& added, const std::vector<int>& removed,
                                     PdfUpdate& update);
@@ -46,47 +54,304 @@ bool markup_load_font(FontFiles& files, PdfFont& font)
     return pdf_font_load_system(TEXT_FONT, files, font);
 }
 
-void markup_from_template(const StampTemplate& stamp, const std::string& text,
-                          const Settings& settings, time_t when, size_t page_index, double x,
-                          double y, const PdfFont& font, Markup& markup)
+void markup_fit_text(Markup& markup, const PdfFont& font)
+{
+    double size = markup.font_size;
+    markup.width = text_width(font, win_ansi_bytes(markup.text), size) + 2.0 * TEXT_PADDING * size;
+    markup.height = TEXT_HEIGHT * size;
+}
+
+void markup_fit_strokes(Markup& markup)
+{
+    double min_x = 1e300;
+    double min_y = 1e300;
+    double max_x = -1e300;
+    double max_y = -1e300;
+    for (const std::vector<Point>& stroke : markup.strokes)
+    {
+        for (const Point& p : stroke)
+        {
+            min_x = std::fmin(min_x, p.x);
+            min_y = std::fmin(min_y, p.y);
+            max_x = std::fmax(max_x, p.x);
+            max_y = std::fmax(max_y, p.y);
+        }
+    }
+    if (min_x > max_x)
+    {
+        markup.width = 0.0;
+        markup.height = 0.0;
+        return;
+    }
+
+    // The box includes half the pen on every side.
+    double half = markup.line_width / 2.0;
+    double shift_x = min_x - half;
+    double shift_y = min_y - half;
+    for (std::vector<Point>& stroke : markup.strokes)
+    {
+        for (Point& p : stroke)
+        {
+            p.x -= shift_x;
+            p.y -= shift_y;
+        }
+    }
+    markup.x += shift_x;
+    markup.y += shift_y;
+    markup.width = max_x - min_x + markup.line_width;
+    markup.height = max_y - min_y + markup.line_width;
+}
+
+void markup_draw(const Markup& markup, PdfFont& font, double pixels_per_point, Bitmap& bitmap,
+                 IntRect& area)
+{
+    double scale = pixels_per_point;
+    area = { (int)std::floor(markup.x * scale) - DRAW_MARGIN,
+             (int)std::floor(markup.y * scale) - DRAW_MARGIN,
+             (int)std::ceil((markup.x + markup.width) * scale) + DRAW_MARGIN,
+             (int)std::ceil((markup.y + markup.height) * scale) + DRAW_MARGIN };
+    int width = area.x1 - area.x0;
+    int height = area.y1 - area.y0;
+    if (width <= 0 || height <= 0 || (int64_t)width * height > MAX_DRAW_PIXELS)
+    {
+        bitmap_create_transparent(bitmap, 0, 0);
+        area = IntRect{};
+        return;
+    }
+    bitmap_create_transparent(bitmap, width, height);
+    Clip clip;
+    clip.rect = { 0, 0, width, height };
+    double origin_x = -area.x0;
+    double origin_y = -area.y0;
+
+    if (markup.kind == MarkupKind::TEXT)
+    {
+        // The same layout as the appearance stream: padding on the left, baseline above the
+        // bottom of the box.
+        double size = markup.font_size;
+        double pen_x = (markup.x + TEXT_PADDING * size) * scale + origin_x;
+        double baseline = (markup.y + markup.height - TEXT_BASELINE * size) * scale + origin_y;
+        double glyph_scale = size * scale;
+        for (char c : win_ansi_bytes(markup.text))
+        {
+            uint32_t code = (uint8_t)c;
+            const Path* glyph = pdf_font_glyph(font, code);
+            if (glyph != nullptr && !glyph->verbs.empty())
+            {
+                Matrix m = { glyph_scale, 0.0, 0.0, -glyph_scale, pen_x, baseline };
+                std::vector<Polyline> polygons;
+                path_flatten(*glyph, m, DRAW_TOLERANCE, polygons);
+                raster_fill(bitmap, polygons, FillRule::NONZERO, markup.color, 1.0, clip);
+            }
+            pen_x += pdf_font_advance(font, code) * glyph_scale;
+        }
+        return;
+    }
+
+    std::vector<Polyline> lines;
+    for (const std::vector<Point>& stroke : markup.strokes)
+    {
+        Polyline line;
+        for (const Point& p : stroke)
+        {
+            line.points.push_back(
+                { (markup.x + p.x) * scale + origin_x, (markup.y + p.y) * scale + origin_y });
+        }
+        lines.push_back(line);
+    }
+    StrokeStyle style;
+    style.width = std::fmax(markup.line_width * scale, 1.0);
+    style.cap = LineCap::ROUND;
+    style.join = LineJoin::ROUND;
+    std::vector<Polyline> polygons;
+    stroke_polylines(lines, style, DRAW_TOLERANCE, polygons);
+    raster_fill(bitmap, polygons, FillRule::NONZERO, markup.color, 1.0, clip);
+}
+
+bool markup_from_annotation(PdfDocument& document, size_t page_index, const PdfObject& annotation,
+                            Markup& markup)
 {
     markup = Markup{};
+    if (page_index >= document.pages.size())
+    {
+        return false;
+    }
     markup.page_index = page_index;
-    markup.subject = stamp.name;
-    markup.author = settings.author;
-    markup.created = when;
-    markup.modified = when;
-    markup.color = stamp.color;
+    Matrix to_display = pdf_render_page_matrix(document.pages[page_index], DISPLAY_DPI);
 
-    if (stamp.kind == StampKind::TEXT)
+    const PdfObject* subtype = pdf_dictionary_get_resolved(document, annotation, "Subtype");
+    const PdfObject* subject = pdf_dictionary_get_resolved(document, annotation, "Subj");
+    if (subject->type == PdfType::STRING)
+    {
+        markup.subject = pdf_text_to_utf8(subject->text);
+    }
+
+    if (pdf_is_name(subtype, "FreeText"))
     {
         markup.kind = MarkupKind::TEXT;
-        markup.text = stamp.ask ? text : stamp_fill_text(stamp.text, settings, when);
-        markup.font_size = stamp.size;
-        double width = text_width(font, win_ansi_bytes(markup.text), stamp.size);
-        markup.width = width + 2.0 * TEXT_PADDING * stamp.size;
-        markup.height = TEXT_HEIGHT * stamp.size;
+        const PdfObject* contents = pdf_dictionary_get_resolved(document, annotation, "Contents");
+        markup.text = contents->type == PdfType::STRING ? pdf_text_to_utf8(contents->text) : "";
+        const PdfObject* appearance = pdf_dictionary_get_resolved(document, annotation, "DA");
+        read_default_appearance(appearance->type == PdfType::STRING ? appearance->text : "",
+                                markup);
+
+        double rect[4];
+        if (!read_number_array(document, pdf_dictionary_get(annotation, "Rect"), rect, 4))
+        {
+            return false;
+        }
+        Point corners[4] = {
+            { rect[0], rect[1] }, { rect[2], rect[1] }, { rect[0], rect[3] }, { rect[2], rect[3] }
+        };
+        double min_x = 1e300;
+        double min_y = 1e300;
+        double max_x = -1e300;
+        double max_y = -1e300;
+        for (Point corner : corners)
+        {
+            Point p = matrix_apply(to_display, corner);
+            min_x = std::fmin(min_x, p.x);
+            min_y = std::fmin(min_y, p.y);
+            max_x = std::fmax(max_x, p.x);
+            max_y = std::fmax(max_y, p.y);
+        }
+        markup.x = min_x;
+        markup.y = min_y;
+        markup.width = max_x - min_x;
+        markup.height = max_y - min_y;
+        return true;
+    }
+
+    bool is_ink = pdf_is_name(subtype, "Ink");
+    bool is_line = pdf_is_name(subtype, "Line");
+    if (!is_ink && !is_line)
+    {
+        return false;
+    }
+
+    markup.kind = is_ink ? MarkupKind::INK : MarkupKind::LINE;
+    double color[3] = { 0.0, 0.0, 0.0 };
+    if (read_number_array(document, pdf_dictionary_get(annotation, "C"), color, 3))
+    {
+        markup.color = { color[0], color[1], color[2] };
+    }
+    markup.line_width = 1.0;
+    const PdfObject* border = pdf_dictionary_get_resolved(document, annotation, "BS");
+    if (border->type == PdfType::DICTIONARY)
+    {
+        pdf_get_number(pdf_dictionary_get_resolved(document, *border, "W"), markup.line_width);
+    }
+
+    if (is_line)
+    {
+        double points[4];
+        if (!read_number_array(document, pdf_dictionary_get(annotation, "L"), points, 4))
+        {
+            return false;
+        }
+        markup.strokes.push_back({ matrix_apply(to_display, { points[0], points[1] }),
+                                   matrix_apply(to_display, { points[2], points[3] }) });
     }
     else
     {
-        markup.kind = MarkupKind::INK;
-        markup.line_width = stamp.line_width;
-        markup.height = stamp.size;
-        markup.width = stamp_ink_width(stamp) * stamp.size;
-        for (const std::vector<Point>& stroke : stamp.strokes)
+        const PdfObject* ink_list = pdf_dictionary_get_resolved(document, annotation, "InkList");
+        if (ink_list->type != PdfType::ARRAY)
         {
-            std::vector<Point> scaled;
-            for (const Point& p : stroke)
+            return false;
+        }
+        for (const PdfObject& item : ink_list->items)
+        {
+            const PdfObject* stroke_object = pdf_resolve(document, &item);
+            if (stroke_object->type != PdfType::ARRAY)
             {
-                scaled.push_back({ p.x * stamp.size, p.y * stamp.size });
+                continue;
             }
-            markup.strokes.push_back(scaled);
+            std::vector<Point> stroke;
+            for (size_t i = 0; i + 1 < stroke_object->items.size(); i += 2)
+            {
+                double x = 0.0;
+                double y = 0.0;
+                pdf_get_number(pdf_resolve(document, &stroke_object->items[i]), x);
+                pdf_get_number(pdf_resolve(document, &stroke_object->items[i + 1]), y);
+                stroke.push_back(matrix_apply(to_display, { x, y }));
+            }
+            if (!stroke.empty())
+            {
+                markup.strokes.push_back(stroke);
+            }
         }
     }
+    if (markup.strokes.empty())
+    {
+        return false;
+    }
+    markup_fit_strokes(markup);
+    return true;
+}
 
-    // Centred on the click.
-    markup.x = x - markup.width / 2.0;
-    markup.y = y - markup.height / 2.0;
+// "r g b rg /Font size Tf" (§12.7.3.3): the colour and size, if present.
+static void read_default_appearance(const std::string& text, Markup& markup)
+{
+    std::vector<double> numbers;
+    size_t position = 0;
+    while (position < text.size())
+    {
+        while (position < text.size() && text[position] == ' ')
+        {
+            position++;
+        }
+        size_t end = text.find(' ', position);
+        if (end == std::string::npos)
+        {
+            end = text.size();
+        }
+        std::string word = text.substr(position, end - position);
+        position = end;
+
+        char* number_end = nullptr;
+        double value = strtod(word.c_str(), &number_end);
+        if (!word.empty() && *number_end == '\0')
+        {
+            numbers.push_back(value);
+            continue;
+        }
+        if (word == "rg" && numbers.size() >= 3)
+        {
+            size_t n = numbers.size();
+            markup.color = { numbers[n - 3], numbers[n - 2], numbers[n - 1] };
+        }
+        else if (word == "g" && !numbers.empty())
+        {
+            double gray = numbers.back();
+            markup.color = { gray, gray, gray };
+        }
+        else if (word == "Tf" && !numbers.empty() && numbers.back() > 0.0)
+        {
+            markup.font_size = numbers.back();
+        }
+        if (word[0] != '/')
+        {
+            numbers.clear();
+        }
+    }
+}
+
+static bool read_number_array(PdfDocument& document, const PdfObject* object, double* values,
+                              size_t count)
+{
+    const PdfObject* array = pdf_resolve(document, object);
+    if (array->type != PdfType::ARRAY || array->items.size() < count)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < count; i++)
+    {
+        if (!pdf_get_number(pdf_resolve(document, &array->items[i]), values[i]))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
@@ -170,7 +435,7 @@ bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
         }
         else
         {
-            build_ink(markup, to_page, update, annotation);
+            build_strokes(markup, to_page, update, annotation);
         }
         // /NM must be unique on the page: the annotation's own object number is unique in the
         // whole file. It is the number pdf_update_add gives it next.
@@ -340,10 +605,10 @@ static void build_text(const Markup& markup, const PdfPage& page, const Matrix& 
     pdf_dictionary_set(annotation, "AP", appearances);
 }
 
-// Ink (§12.5.6.13): /InkList holds the strokes in page coordinates; the appearance draws them
-// as round-capped lines in the same coordinates.
-static void build_ink(const Markup& markup, const Matrix& to_page, PdfUpdate& update,
-                      PdfObject& annotation)
+// Ink (§12.5.6.13) and Line (§12.5.6.7): /InkList or /L hold the points in page coordinates;
+// the appearance draws them as round-capped lines in the same coordinates.
+static void build_strokes(const Markup& markup, const Matrix& to_page, PdfUpdate& update,
+                          PdfObject& annotation)
 {
     PdfObject ink_list = pdf_make_array();
     std::string content = "q " + number_text(markup.line_width) + " w 1 J 1 j " +
@@ -397,9 +662,24 @@ static void build_ink(const Markup& markup, const Matrix& to_page, PdfUpdate& up
     PdfObject border = pdf_make_dictionary();
     pdf_dictionary_set(border, "W", pdf_make_real(markup.line_width));
 
-    pdf_dictionary_set(annotation, "Subtype", pdf_make_name("Ink"));
     pdf_dictionary_set(annotation, "Rect", number_array(rect, 4));
-    pdf_dictionary_set(annotation, "InkList", ink_list);
+    if (markup.kind == MarkupKind::LINE && !ink_list.items.empty() &&
+        ink_list.items[0].items.size() >= 4)
+    {
+        // §12.5.6.7: a line's two end points.
+        PdfObject end_points = pdf_make_array();
+        for (size_t i = 0; i < 4; i++)
+        {
+            end_points.items.push_back(ink_list.items[0].items[i]);
+        }
+        pdf_dictionary_set(annotation, "Subtype", pdf_make_name("Line"));
+        pdf_dictionary_set(annotation, "L", end_points);
+    }
+    else
+    {
+        pdf_dictionary_set(annotation, "Subtype", pdf_make_name("Ink"));
+        pdf_dictionary_set(annotation, "InkList", ink_list);
+    }
     pdf_dictionary_set(annotation, "C", color_array(markup.color));
     pdf_dictionary_set(annotation, "BS", border);
     pdf_dictionary_set(annotation, "AP", appearances);

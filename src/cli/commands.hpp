@@ -22,8 +22,9 @@ int command_annotate(const std::vector<std::string>& arguments);
 // render <file.pdf> <page> <out.bmp> [dpi] [--no-annotations]: draws a page to a BMP file.
 int command_render(const std::vector<std::string>& arguments);
 
-// stamp <in.pdf> <out.pdf> <page> <x> <y> <template> [text]: writes a copy with a markup from
-// a stamp template, centred on (x, y) in display points (top-left origin, as the page is shown).
+// stamp <in.pdf> <out.pdf> <page> <x> <y> <stamp> | text "your text": writes a copy with a
+// stamp's markups (or plain text), centred on (x, y) in display points (top-left origin, as the
+// page is shown).
 int command_stamp(const std::vector<std::string>& arguments);
 
 // test: runs the built-in tests.
