@@ -1,0 +1,8 @@
+--target=x86_64-pc-windows-msvc
+-std=c++20
+-Isrc
+-DWIN32_LEAN_AND_MEAN
+-DNOMINMAX
+-D_CRT_SECURE_NO_WARNINGS
+-Wall
+-Wextra
