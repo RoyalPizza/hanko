@@ -277,6 +277,11 @@ The owner creates a GitHub repo `hanko` and clones it to `D:\royal-git\hanko`. T
 moves there, with its git history, and the executable becomes `hanko.exe`. Paths in CLAUDE.md
 and the docs are updated to the new location.
 
+### Maybe later: a pure Win32 branch
+
+After the final milestone, the owner may try a branch with the GUI in plain Win32 (no Dear
+ImGui), just to compare. Not planned work. Dear ImGui stays the main GUI (owner, 2026-12-08).
+
 ## Open questions
 
 Answered with defaults (Settings can change them):

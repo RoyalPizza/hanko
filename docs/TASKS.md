@@ -92,16 +92,17 @@ next. Milestones are described in `design.md`.
 - [x] Tests for the groundwork (ini, templates, dates, markup write and read back)
 - [x] Rasterizer composites with alpha (transparent bitmaps)
 - [x] Render one annotation's appearance into its own bitmap; pages render without annotations
-- [ ] Viewer: annotation layer (one texture per annotation), hit testing
-- [ ] Mouse: wheel zoom at cursor, middle-drag pan, left click select, Ctrl+click add
-- [ ] Editor model per document: existing vs new markups, selection, read-only toggle
-- [ ] Move (drag) and delete editable markups; context menu; Delete and Escape keys
+- [x] Viewer: annotation layer (one texture per annotation), hit testing
+- [x] Mouse: wheel zoom at cursor, middle-drag pan, left click select, Ctrl+click add
+- [x] Editor model per document: existing vs new markups, selection, read-only toggle
+- [x] Move (drag) and delete editable markups; context menu; Delete and Escape keys
 - [x] Writer: moved existing markups (Rect + geometry + /M) and deleted ones (/Annots)
-- [ ] Save (Ctrl+S) and Save As; reopen after saving
-- [ ] Tabs: several documents, unsaved marker, ask before closing
-- [ ] Properties window for the selected markup
-- [ ] Done check: open the sample, toggle editing, move a markup, delete one, place nothing
+- [x] Save (Ctrl+S) and Save As; reopen after saving
+- [x] Tabs: several documents, unsaved marker, ask before closing
+- [x] Properties window for the selected markup
+- [x] Done check: open the sample, toggle editing, move a markup, delete one, place nothing
       else, save to a copy, reopen: the changes are there and the rest is untouched
+- [x] Redraw only when something happens (sleep in WaitMessage after a few idle frames)
 
 ## Milestone 5: Tools and stamps
 
@@ -188,3 +189,17 @@ Things learned while doing the tasks above.
   Ctrl+wheel zooms one step per whole wheel notch (touchpads).
 - Owner 2026-12-08: simple `#define` constants are fine (dev-standards cpp.md updated,
   uncommitted there). Used for the AppData folder name, where it joins string literals.
+- M4: Pages render without annotations; every markup is its own transparent texture on top,
+  re-rendered on zoom (up to 64 per frame). Hit testing uses the markup's /Rect.
+- M4: Mouse: wheel zooms at the cursor, middle button pans, left click selects (Ctrl adds),
+  left drag moves editable selected markups, right click opens the context menu.
+- M4: GUI test options: `--allow-editing --select n --test-move dx dy --test-delete
+  --save-as out.pdf --screenshot out.bmp`. Checked: move on the rotated sample page shifts
+  /Rect by +40 on page y, sets /M, keeps /CreationDate and the original bytes; delete drops
+  the /Annots entry.
+- M4: Text markups, lines and stamps are placed in M5; M4 edits markups already in a file.
+- M4 review fixes: links/form fields/popups drawn again (in the layer, not selectable), markup
+  textures keyed by render DPI (monitor changes), closing tabs keeps the right tab selected and
+  never erases during the tab loop, moves start past the drag threshold (a click only selects),
+  only the selected tab counts as busy, Save As onto a file open in another tab is refused,
+  no Ctrl+O behind a dialog, tabs show only the `*` (no ImGui dot).

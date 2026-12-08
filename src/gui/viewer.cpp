@@ -6,6 +6,7 @@
 #include <cstdint>
 
 constexpr double BASE_DPI = 96.0; // 100% zoom: one CSS-style pixel per 1/96 inch
+constexpr double POINTS_PER_INCH = 72.0;
 constexpr float PAGE_GAP = 16.0f;
 constexpr float PAGE_MARGIN = 24.0f;
 constexpr float SHADOW_OFFSET = 3.0f;
@@ -21,26 +22,14 @@ constexpr ImU32 SHADOW_COLOR = IM_COL32(0, 0, 0, 90);
 constexpr ImU32 HINT_COLOR = IM_COL32(200, 200, 200, 255);
 constexpr int RENDERS_PER_FRAME = 1; // more pages wait a frame, showing their old texture scaled
 
-// Where every page sits in the scrollable area, at one zoom.
-struct Layout
-{
-    std::vector<float> x;
-    std::vector<float> y;
-    std::vector<int> width;
-    std::vector<int> height;
-    float content_width = 0.0f;
-    float content_height = 0.0f;
-};
-
-static double render_dpi(const Viewer& viewer, double zoom);
-static void compute_layout(Viewer& viewer, double zoom, float view_width, Layout& layout);
+static void compute_layout(Viewer& viewer, double zoom, float view_width, ViewerLayout& layout);
 static double zoom_step(double zoom, int direction);
 static double clamp_zoom(double zoom);
-static int page_at(const Layout& layout, float content_y);
+static int page_at(const ViewerLayout& layout, float content_y);
 static void apply_zoom(Viewer& viewer, double new_zoom, ImVec2 anchor, float view_width,
-                       Layout& layout, ImVec2& scroll);
-static void update_texture(Viewer& viewer, ID3D11Device* device, size_t index,
-                           const Layout& layout, const IntRect& visible, int& renders_left);
+                       ViewerLayout& layout, ImVec2& scroll);
+static bool update_texture(Viewer& viewer, ID3D11Device* device, size_t index,
+                           const IntRect& visible, int& renders_left);
 static void grow_around(int visible_start, int visible_end, int limit, int margin, int& start,
                         int& end);
 static bool rect_contains(const IntRect& outer, const IntRect& inner);
@@ -73,6 +62,7 @@ void viewer_close(Viewer& viewer)
         texture_destroy(page.texture);
     }
     viewer.pages.clear();
+    viewer.layout = ViewerLayout{};
     viewer.document = PdfDocument{};
     viewer.cache = RenderCache{};
     viewer.path.clear();
@@ -99,7 +89,69 @@ int viewer_zoom_percent(const Viewer& viewer)
     return (int)std::lround(viewer.zoom * 100.0);
 }
 
-void viewer_draw(Viewer& viewer, ID3D11Device* device)
+double viewer_render_dpi(const Viewer& viewer)
+{
+    return BASE_DPI * viewer.dpi_scale * viewer.zoom;
+}
+
+double viewer_pixels_per_point(const Viewer& viewer)
+{
+    return viewer_render_dpi(viewer) / POINTS_PER_INCH;
+}
+
+void viewer_page_corner(const Viewer& viewer, size_t page, float& x, float& y)
+{
+    x = viewer.origin_x + viewer.layout.x[page] - viewer.scroll_x;
+    y = viewer.origin_y + viewer.layout.y[page] - viewer.scroll_y;
+}
+
+bool viewer_page_visible(const Viewer& viewer, size_t page)
+{
+    const ViewerLayout& layout = viewer.layout;
+    if (page >= layout.y.size())
+    {
+        return false;
+    }
+    float x0 = layout.x[page];
+    float y0 = layout.y[page];
+    float x1 = x0 + (float)layout.width[page];
+    float y1 = y0 + (float)layout.height[page];
+    return x1 > viewer.scroll_x && x0 < viewer.scroll_x + viewer.view_width &&
+           y1 > viewer.scroll_y && y0 < viewer.scroll_y + viewer.view_height;
+}
+
+bool viewer_point_on_page(const Viewer& viewer, float screen_x, float screen_y, size_t& page,
+                          double& display_x, double& display_y)
+{
+    double scale = viewer_pixels_per_point(viewer);
+    for (size_t i = 0; i < viewer.layout.y.size(); i++)
+    {
+        float x0 = 0.0f;
+        float y0 = 0.0f;
+        viewer_page_corner(viewer, i, x0, y0);
+        float x = screen_x - x0;
+        float y = screen_y - y0;
+        if (x >= 0.0f && y >= 0.0f && x < (float)viewer.layout.width[i] &&
+            y < (float)viewer.layout.height[i])
+        {
+            page = i;
+            display_x = x / scale;
+            display_y = y / scale;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool viewer_mouse_in_pages(const Viewer& viewer)
+{
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    float scrollbar = ImGui::GetStyle().ScrollbarSize;
+    return viewer.hovered && mouse.x < viewer.origin_x + viewer.view_width - scrollbar &&
+           mouse.y < viewer.origin_y + viewer.view_height - scrollbar;
+}
+
+bool viewer_begin(Viewer& viewer, ID3D11Device* device)
 {
     ImVec2 available = ImGui::GetContentRegionAvail();
     if (!viewer.open)
@@ -109,7 +161,7 @@ void viewer_draw(Viewer& viewer, ID3D11Device* device)
         draw_hint("Open a PDF with File > Open (Ctrl+O), or drop one on this window.");
         ImGui::EndChild();
         ImGui::PopStyleColor();
-        return;
+        return false;
     }
 
     ImGuiIO& io = ImGui::GetIO();
@@ -117,14 +169,15 @@ void viewer_draw(Viewer& viewer, ID3D11Device* device)
     float view_width = available.x - scrollbar;
     float view_height = available.y - scrollbar;
 
-    Layout layout;
+    ViewerLayout& layout = viewer.layout;
     compute_layout(viewer, viewer.zoom, view_width, layout);
 
-    // Zoom: Ctrl+wheel keeps the point under the mouse in place; other zooms keep the middle.
+    // The wheel zooms, keeping the point under the mouse in place (whole steps; touchpads send
+    // small deltas). Menu and key zooms keep the middle of the view in place.
     bool set_scroll = false;
     ImVec2 scroll = { viewer.scroll_x, viewer.scroll_y };
     ImVec2 middle = { view_width / 2.0f, view_height / 2.0f };
-    if (viewer.hovered && io.KeyCtrl)
+    if (viewer.hovered)
     {
         viewer.wheel_total += io.MouseWheel;
     }
@@ -191,14 +244,19 @@ void viewer_draw(Viewer& viewer, ID3D11Device* device)
     }
     viewer.zoom_request = ZoomRequest::NONE;
 
-    // A new document starts at the top; a page request (possibly in the same frame) wins.
+    // A new document starts at the top; a page or position request (maybe the same frame) wins.
     if (viewer.scroll_to_top)
     {
         scroll = { 0.0f, 0.0f };
         set_scroll = true;
         viewer.scroll_to_top = false;
     }
-
+    if (viewer.scroll_request)
+    {
+        scroll = { viewer.requested_scroll_x, viewer.requested_scroll_y };
+        set_scroll = true;
+        viewer.scroll_request = false;
+    }
     if (viewer.page_request >= 0 && viewer.page_request < (int)layout.y.size())
     {
         scroll.y = layout.y[(size_t)viewer.page_request] - PAGE_MARGIN / 2.0f;
@@ -214,61 +272,52 @@ void viewer_draw(Viewer& viewer, ID3D11Device* device)
         ImGui::SetNextWindowScroll(scroll);
     }
 
-    ImGuiWindowFlags flags =
-        ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysVerticalScrollbar;
-    if (io.KeyCtrl)
-    {
-        flags |= ImGuiWindowFlags_NoScrollWithMouse; // Ctrl+wheel zooms instead
-    }
+    ImGuiWindowFlags flags = ImGuiWindowFlags_HorizontalScrollbar |
+                             ImGuiWindowFlags_AlwaysVerticalScrollbar |
+                             ImGuiWindowFlags_NoScrollWithMouse; // the wheel zooms
     ImGui::PushStyleColor(ImGuiCol_ChildBg, BACKGROUND_COLOR);
     ImGui::BeginChild("pages", available, ImGuiChildFlags_None, flags);
 
     ImVec2 origin = ImGui::GetWindowPos();
-    float scroll_x = ImGui::GetScrollX();
-    float scroll_y = ImGui::GetScrollY();
     ImVec2 window_size = ImGui::GetWindowSize();
     viewer.origin_x = origin.x;
     viewer.origin_y = origin.y;
-    viewer.scroll_x = scroll_x;
-    viewer.scroll_y = scroll_y;
+    viewer.scroll_x = ImGui::GetScrollX();
+    viewer.scroll_y = ImGui::GetScrollY();
     viewer.view_width = window_size.x;
     viewer.view_height = window_size.y;
     viewer.hovered = ImGui::IsWindowHovered();
 
-    // Drag with the left or middle button to pan.
-    bool press = ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
-                 ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
-    float scrollbar_size = ImGui::GetStyle().ScrollbarSize;
-    bool in_pages = io.MousePos.x < origin.x + window_size.x - scrollbar_size &&
-                    io.MousePos.y < origin.y + window_size.y - scrollbar_size;
-    if (viewer.hovered && press && in_pages && !ImGui::IsAnyItemActive())
+    // The middle button pans.
+    if (viewer_mouse_in_pages(viewer) && ImGui::IsMouseClicked(ImGuiMouseButton_Middle) &&
+        !ImGui::IsAnyItemActive())
     {
         viewer.panning = true;
     }
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle))
     {
         viewer.panning = false;
     }
     if (viewer.panning && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f))
     {
-        ImGui::SetScrollX(scroll_x - io.MouseDelta.x);
-        ImGui::SetScrollY(scroll_y - io.MouseDelta.y);
+        ImGui::SetScrollX(viewer.scroll_x - io.MouseDelta.x);
+        ImGui::SetScrollY(viewer.scroll_y - io.MouseDelta.y);
     }
 
     ImDrawList* draw = ImGui::GetWindowDrawList();
     int renders_left = RENDERS_PER_FRAME;
-    float visible_x0 = scroll_x;
-    float visible_y0 = scroll_y;
-    float visible_x1 = scroll_x + window_size.x;
-    float visible_y1 = scroll_y + window_size.y;
+    viewer.busy = false;
+    float visible_x0 = viewer.scroll_x;
+    float visible_y0 = viewer.scroll_y;
+    float visible_x1 = viewer.scroll_x + window_size.x;
+    float visible_y1 = viewer.scroll_y + window_size.y;
     for (size_t i = 0; i < layout.y.size(); i++)
     {
         float x0 = layout.x[i];
         float y0 = layout.y[i];
         float x1 = x0 + (float)layout.width[i];
         float y1 = y0 + (float)layout.height[i];
-        bool visible = x1 > visible_x0 && x0 < visible_x1 && y1 > visible_y0 && y0 < visible_y1;
-        if (!visible)
+        if (!viewer_page_visible(viewer, i))
         {
             // Free textures of pages well out of view.
             bool out_of_reach =
@@ -280,8 +329,12 @@ void viewer_draw(Viewer& viewer, ID3D11Device* device)
             continue;
         }
 
-        ImVec2 corner = { origin.x + x0 - scroll_x, origin.y + y0 - scroll_y };
-        ImVec2 far_corner = { origin.x + x1 - scroll_x, origin.y + y1 - scroll_y };
+        float corner_x = 0.0f;
+        float corner_y = 0.0f;
+        viewer_page_corner(viewer, i, corner_x, corner_y);
+        ImVec2 corner = { corner_x, corner_y };
+        ImVec2 far_corner = { corner_x + (float)layout.width[i],
+                              corner_y + (float)layout.height[i] };
         draw->AddRectFilled(ImVec2(corner.x + SHADOW_OFFSET, corner.y + SHADOW_OFFSET),
                             ImVec2(far_corner.x + SHADOW_OFFSET, far_corner.y + SHADOW_OFFSET),
                             SHADOW_COLOR);
@@ -291,7 +344,10 @@ void viewer_draw(Viewer& viewer, ID3D11Device* device)
                                  (int)std::floor(std::fmax(visible_y0, y0) - y0),
                                  (int)std::ceil(std::fmin(visible_x1, x1) - x0),
                                  (int)std::ceil(std::fmin(visible_y1, y1) - y0) };
-        update_texture(viewer, device, i, layout, visible_area, renders_left);
+        if (!update_texture(viewer, device, i, visible_area, renders_left))
+        {
+            viewer.busy = true;
+        }
 
         // A texture from another zoom is drawn scaled until its page's turn to re-render.
         const PageTexture& page = viewer.pages[i];
@@ -306,23 +362,22 @@ void viewer_draw(Viewer& viewer, ID3D11Device* device)
                                   corner.y + (float)page.area.y1 * scale));
         }
     }
+    return true;
+}
 
-    viewer.current_page = page_at(layout, scroll_y + window_size.y / 2.0f);
+void viewer_end(Viewer& viewer)
+{
+    viewer.current_page = page_at(viewer.layout, viewer.scroll_y + viewer.view_height / 2.0f);
     ImGui::EndChild();
     ImGui::PopStyleColor();
 }
 
-static double render_dpi(const Viewer& viewer, double zoom)
-{
-    return BASE_DPI * viewer.dpi_scale * zoom;
-}
-
 // Pages stacked vertically, centred, with a margin around and a gap between.
-static void compute_layout(Viewer& viewer, double zoom, float view_width, Layout& layout)
+static void compute_layout(Viewer& viewer, double zoom, float view_width, ViewerLayout& layout)
 {
     size_t count = viewer.document.pages.size();
-    layout = Layout{};
-    double dpi = render_dpi(viewer, zoom);
+    layout = ViewerLayout{};
+    double dpi = BASE_DPI * viewer.dpi_scale * zoom;
     int widest = 0;
     for (size_t i = 0; i < count; i++)
     {
@@ -382,7 +437,7 @@ static double clamp_zoom(double zoom)
     return zoom > MAX_ZOOM ? MAX_ZOOM : zoom;
 }
 
-static int page_at(const Layout& layout, float content_y)
+static int page_at(const ViewerLayout& layout, float content_y)
 {
     int best = 0;
     for (size_t i = 0; i < layout.y.size(); i++)
@@ -397,7 +452,7 @@ static int page_at(const Layout& layout, float content_y)
 
 // Changes the zoom so the page point at anchor (view coordinates) stays at anchor.
 static void apply_zoom(Viewer& viewer, double new_zoom, ImVec2 anchor, float view_width,
-                       Layout& layout, ImVec2& scroll)
+                       ViewerLayout& layout, ImVec2& scroll)
 {
     new_zoom = clamp_zoom(new_zoom);
     float content_x = scroll.x + anchor.x;
@@ -425,21 +480,22 @@ static void apply_zoom(Viewer& viewer, double new_zoom, ImVec2 anchor, float vie
 // Makes sure the page's texture covers its visible part at the current zoom. A page that fits
 // in one texture is rendered whole; a bigger one around the visible part, with up to half a view
 // extra on each side so small pans don't need a new render. Renders only while renders_left > 0.
-static void update_texture(Viewer& viewer, ID3D11Device* device, size_t index,
-                           const Layout& layout, const IntRect& visible, int& renders_left)
+// Returns false if the texture is still out of date (waiting for its turn).
+static bool update_texture(Viewer& viewer, ID3D11Device* device, size_t index,
+                           const IntRect& visible, int& renders_left)
 {
     PageTexture& page = viewer.pages[index];
-    IntRect whole_page = { 0, 0, layout.width[index], layout.height[index] };
+    IntRect whole_page = { 0, 0, viewer.layout.width[index], viewer.layout.height[index] };
     bool fits = whole_page.x1 <= MAX_TEXTURE_SIDE && whole_page.y1 <= MAX_TEXTURE_SIDE;
     IntRect needed = fits ? whole_page : visible;
     bool current = page.zoom == viewer.zoom && rect_contains(page.area, needed);
     if (current && (page.texture.view != nullptr || page.failed))
     {
-        return;
+        return true;
     }
     if (renders_left <= 0)
     {
-        return;
+        return false;
     }
     renders_left--;
 
@@ -452,12 +508,14 @@ static void update_texture(Viewer& viewer, ID3D11Device* device, size_t index,
                     wanted.y0, wanted.y1);
     }
 
+    // Annotations are drawn on top by the editor, one texture each, so they stay clickable.
     Bitmap bitmap;
-    pdf_render_page(viewer.document, viewer.cache, index, render_dpi(viewer, viewer.zoom), wanted,
-                    true, bitmap);
+    pdf_render_page(viewer.document, viewer.cache, index, viewer_render_dpi(viewer), wanted, false,
+                    bitmap);
     page.zoom = viewer.zoom;
     page.area = wanted;
     page.failed = !texture_create(device, bitmap, page.texture);
+    return true;
 }
 
 // The range [start, end) around the visible range, with margin on both sides, at most

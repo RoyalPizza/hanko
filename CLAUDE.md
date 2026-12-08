@@ -70,7 +70,10 @@ CLAUDE.md
   byte layout or algorithm comes from a spec.
 - Build only what the sample files need. Use the sample files to decide which filters, fonts, and
   image formats come next; don't implement unused parts of the spec.
-- Test through the command-line mode (`dump`, `render`, `stamp`), not the GUI.
+- Test through the command-line mode (`dump`, `render`, `stamp`, `test`), not the GUI. PDF
+  behaviour (writing, moving, deleting markups) must have `pdf test` coverage. The GUI's own
+  wiring is checked with its test options (`--screenshot`, `--select`, `--test-move`,
+  `--test-delete`, `--save-as`, ...), then the result is checked with the CLI.
 - Reference viewer: Foxit PDF Reader (installed on this machine). Renders and edits are checked
   against it.
 - Test on copies. Never modify a real document in place during development.

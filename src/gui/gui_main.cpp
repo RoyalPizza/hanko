@@ -1,5 +1,5 @@
 #include "file.hpp"
-#include "gui/viewer.hpp"
+#include "gui/editor.hpp"
 #include "log.hpp"
 #include "render/bitmap.hpp"
 #include "utf8.hpp"
@@ -22,8 +22,15 @@
 constexpr int WINDOW_WIDTH = 1280;
 constexpr int WINDOW_HEIGHT = 900;
 constexpr float UI_FONT_SIZE = 17.0f;
-constexpr const wchar_t* WINDOW_CLASS = L"pdf-gui";
-constexpr const wchar_t* APP_NAME = L"pdf";
+constexpr const wchar_t* WINDOW_CLASS = L"hanko";
+constexpr const wchar_t* APP_NAME = L"Hanko";
+constexpr const char* APP_TITLE = "Hanko";
+constexpr const char* ERROR_TITLE = "Hanko";
+constexpr const char* CLOSE_TITLE = "Unsaved changes";
+constexpr const char* QUIT_TITLE = "Quit Hanko";
+constexpr float TOOLBAR_GROUP_GAP = 24.0f;
+constexpr float STATUS_GAP = 24.0f;
+constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before sleeping
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 10;
 constexpr const char* LOG_FILE_NAME = "pdf-gui.log";
@@ -48,7 +55,15 @@ struct Gui
     std::string error_message;
     bool show_error = false;
     bool quit = false;
-    Viewer viewer;
+    std::vector<DocumentTab> tabs;
+    int active = -1;     // the selected tab
+    int select_tab = -1; // make this tab selected on the next frame
+    int next_tab_id = 1;
+    int close_tab_request = -1; // ask about unsaved changes before closing this tab
+    bool quit_request = false;  // ask about unsaved changes before quitting
+    bool quit_confirmed = false;
+    float dpi_scale = 1.0f;
+    int idle_frames = 0;
     float new_dpi_scale = 0.0f;  // set by WM_DPICHANGED, applied before the next frame
     std::string screenshot_path; // --screenshot: save the window after a few frames, then quit
     int frames_drawn = 0;
@@ -64,11 +79,22 @@ static void destroy_render_target();
 static void setup_imgui(float dpi_scale);
 static void apply_style(float dpi_scale);
 static void run_frame();
+static DocumentTab* active_tab();
+static bool any_busy();
+static bool any_unsaved();
 static void draw_menu();
+static void draw_toolbar();
+static void draw_tabs();
 static void draw_status_bar(float height);
+static void draw_dialogs();
 static void handle_shortcuts();
 static void open_file(const std::string& path);
+static bool save_tab(DocumentTab& tab, bool choose_file);
+static void request_close_tab(int index);
+static void close_tab(int index);
+static void show_error(const std::string& message);
 static void open_file_dialog();
+static bool save_file_dialog(std::string& path);
 static void update_title();
 static void read_command_line();
 static void save_screenshot();
@@ -109,17 +135,27 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     // The monitor the window actually opened on decides the scale.
     dpi_scale = (float)GetDpiForWindow(gui.hwnd) / (float)USER_DEFAULT_SCREEN_DPI;
     setup_imgui(dpi_scale);
-    gui.viewer.dpi_scale = dpi_scale;
+    gui.dpi_scale = dpi_scale;
+    update_title();
     read_command_line();
 
     // Main loop: messages, then one frame. Everything runs on this thread.
     while (!gui.quit)
     {
+        // Nothing has happened for a few frames and nothing is waiting to render: sleep until
+        // the next message instead of redrawing the same picture.
+        if (gui.idle_frames >= IDLE_FRAMES_BEFORE_WAIT && gui.screenshot_path.empty())
+        {
+            WaitMessage();
+            gui.idle_frames = 0;
+        }
+
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
         {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+            gui.idle_frames = 0;
             if (msg.message == WM_QUIT)
             {
                 gui.quit = true;
@@ -150,14 +186,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         if (gui.new_dpi_scale > 0.0f)
         {
             apply_style(gui.new_dpi_scale);
-            viewer_set_dpi_scale(gui.viewer, gui.new_dpi_scale);
+            gui.dpi_scale = gui.new_dpi_scale;
+            for (DocumentTab& tab : gui.tabs)
+            {
+                viewer_set_dpi_scale(tab.viewer, gui.new_dpi_scale);
+            }
             gui.new_dpi_scale = 0.0f;
         }
 
         run_frame();
+        gui.idle_frames = any_busy() ? 0 : gui.idle_frames + 1;
     }
 
-    viewer_close(gui.viewer);
+    for (DocumentTab& tab : gui.tabs)
+    {
+        editor_close(tab);
+    }
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
@@ -216,6 +260,16 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             gui.new_dpi_scale = (float)HIWORD(wparam) / (float)USER_DEFAULT_SCREEN_DPI;
             return 0;
         }
+
+        case WM_CLOSE:
+            // Unsaved changes: ask first (the answer closes the window again, confirmed).
+            if (any_unsaved() && !gui.quit_confirmed)
+            {
+                gui.quit_request = true;
+                gui.idle_frames = 0;
+                return 0;
+            }
+            break;
 
         case WM_DESTROY:
             PostQuitMessage(0);
@@ -356,7 +410,7 @@ static void run_frame()
 
     handle_shortcuts();
 
-    // One full-window ImGui window: menu bar, page view, status bar.
+    // One full-window ImGui window: menu bar, toolbar, tabs with their page views, status bar.
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -368,30 +422,23 @@ static void run_frame()
     ImGui::PopStyleVar();
 
     draw_menu();
+    draw_toolbar();
     float status_height = ImGui::GetFrameHeight();
     ImVec2 available = ImGui::GetContentRegionAvail();
-    ImGui::BeginChild("view", ImVec2(available.x, available.y - status_height));
-    viewer_draw(gui.viewer, gui.device);
+    ImGui::BeginChild("documents", ImVec2(available.x, available.y - status_height));
+    draw_tabs();
     ImGui::EndChild();
     draw_status_bar(status_height);
-
-    if (gui.show_error)
-    {
-        ImGui::OpenPopup("Can't open the file");
-        gui.show_error = false;
-    }
-    if (ImGui::BeginPopupModal("Can't open the file", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
-    {
-        ImGui::TextUnformatted(gui.error_message.c_str());
-        if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-            ImGui::IsKeyPressed(ImGuiKey_Escape))
-        {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
+    draw_dialogs();
 
     ImGui::End();
+
+    DocumentTab* tab = active_tab();
+    if (tab != nullptr)
+    {
+        editor_draw_properties(*tab);
+    }
+
     ImGui::Render();
 
     const float clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -403,11 +450,40 @@ static void run_frame()
     if (!gui.screenshot_path.empty() && gui.frames_drawn == SCREENSHOT_FRAMES)
     {
         save_screenshot();
+        gui.quit_confirmed = true;
         PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
     }
 
     HRESULT result = gui.swap_chain->Present(1, 0); // vsync
     gui.occluded = result == DXGI_STATUS_OCCLUDED;
+}
+
+static DocumentTab* active_tab()
+{
+    if (gui.active < 0 || gui.active >= (int)gui.tabs.size())
+    {
+        return nullptr;
+    }
+    return &gui.tabs[(size_t)gui.active];
+}
+
+// Only the selected tab is drawn, so only it can still be rendering.
+static bool any_busy()
+{
+    DocumentTab* tab = active_tab();
+    return tab != nullptr && tab->viewer.busy;
+}
+
+static bool any_unsaved()
+{
+    for (const DocumentTab& tab : gui.tabs)
+    {
+        if (tab.dirty)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void draw_menu()
@@ -417,17 +493,25 @@ static void draw_menu()
         return;
     }
 
-    Viewer& viewer = gui.viewer;
+    DocumentTab* tab = active_tab();
+    bool open = tab != nullptr && tab->viewer.open;
     if (ImGui::BeginMenu("File"))
     {
         if (ImGui::MenuItem("Open...", "Ctrl+O"))
         {
             open_file_dialog();
         }
-        if (ImGui::MenuItem("Close", "Ctrl+W", false, viewer.open))
+        if (ImGui::MenuItem("Save", "Ctrl+S", false, open))
         {
-            viewer_close(viewer);
-            update_title();
+            save_tab(*tab, false);
+        }
+        if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S", false, open))
+        {
+            save_tab(*tab, true);
+        }
+        if (ImGui::MenuItem("Close", "Ctrl+W", false, open))
+        {
+            request_close_tab(gui.active);
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4"))
@@ -437,8 +521,21 @@ static void draw_menu()
         ImGui::EndMenu();
     }
 
-    if (ImGui::BeginMenu("View", viewer.open))
+    if (ImGui::BeginMenu("Edit", open))
     {
+        if (ImGui::MenuItem("Delete", "Del"))
+        {
+            editor_delete_selected(*tab);
+        }
+        ImGui::Separator();
+        ImGui::MenuItem("Allow editing existing markups", nullptr, &tab->allow_editing);
+        ImGui::MenuItem("Properties", nullptr, &tab->show_properties);
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("View", open))
+    {
+        Viewer& viewer = tab->viewer;
         if (ImGui::MenuItem("Zoom In", "Ctrl+="))
         {
             viewer.zoom_request = ZoomRequest::STEP_IN;
@@ -462,8 +559,9 @@ static void draw_menu()
         ImGui::EndMenu();
     }
 
-    if (ImGui::BeginMenu("Go", viewer.open))
+    if (ImGui::BeginMenu("Go", open))
     {
+        Viewer& viewer = tab->viewer;
         int count = (int)viewer.document.pages.size();
         if (ImGui::MenuItem("Previous Page", "Page Up", false, viewer.current_page > 0))
         {
@@ -487,18 +585,119 @@ static void draw_menu()
     ImGui::EndMenuBar();
 }
 
+// Buttons for the common commands, and the editing toggle.
+static void draw_toolbar()
+{
+    DocumentTab* tab = active_tab();
+    bool open = tab != nullptr && tab->viewer.open;
+    ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::SetCursorPos(ImVec2(style.ItemSpacing.x, ImGui::GetCursorPosY() + style.ItemSpacing.y));
+
+    if (ImGui::Button("Open"))
+    {
+        open_file_dialog();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!open || !tab->dirty);
+    if (ImGui::Button("Save"))
+    {
+        save_tab(*tab, false);
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    ImGui::BeginDisabled(!open);
+    if (ImGui::Button("-"))
+    {
+        tab->viewer.zoom_request = ZoomRequest::STEP_OUT;
+    }
+    ImGui::SameLine();
+    ImGui::Text("%d%%", open ? viewer_zoom_percent(tab->viewer) : 100);
+    ImGui::SameLine();
+    if (ImGui::Button("+"))
+    {
+        tab->viewer.zoom_request = ZoomRequest::STEP_IN;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Fit width"))
+    {
+        tab->viewer.zoom_request = ZoomRequest::FIT_WIDTH;
+    }
+
+    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    bool unused = false;
+    ImGui::Checkbox("Allow editing existing markups", open ? &tab->allow_editing : &unused);
+    ImGui::EndDisabled();
+    ImGui::Dummy(ImVec2(0.0f, style.ItemSpacing.y));
+}
+
+static void draw_tabs()
+{
+    if (gui.tabs.empty())
+    {
+        Viewer empty;
+        viewer_begin(empty, gui.device);
+        return;
+    }
+
+    if (!ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_AutoSelectNewTabs |
+                                        ImGuiTabBarFlags_FittingPolicyScroll))
+    {
+        return;
+    }
+    int close_index = -1;
+    for (size_t i = 0; i < gui.tabs.size(); i++)
+    {
+        DocumentTab& tab = gui.tabs[i];
+        std::string label = editor_title(tab) + "###tab" + std::to_string(tab.id);
+        bool keep = true;
+        ImGuiTabItemFlags flags = gui.select_tab == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
+        if (ImGui::BeginTabItem(label.c_str(), &keep, flags))
+        {
+            if (gui.active != (int)i)
+            {
+                gui.active = (int)i;
+                update_title();
+            }
+            editor_draw(tab, gui.device);
+            ImGui::EndTabItem();
+        }
+        if (!keep)
+        {
+            close_index = (int)i;
+        }
+    }
+    gui.select_tab = -1;
+    ImGui::EndTabBar();
+    if (close_index >= 0)
+    {
+        request_close_tab(close_index);
+    }
+}
+
 static void draw_status_bar(float height)
 {
-    const Viewer& viewer = gui.viewer;
+    DocumentTab* tab = active_tab();
     ImGui::BeginChild("status", ImVec2(0.0f, height), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoScrollbar);
     ImGui::SetCursorPosX(ImGui::GetStyle().ItemSpacing.x);
-    if (viewer.open)
+    if (tab != nullptr && tab->viewer.open)
     {
+        const Viewer& viewer = tab->viewer;
+        int selected = 0;
+        for (const EditorMarkup& markup : tab->markups)
+        {
+            selected += markup.selected && !markup.deleted ? 1 : 0;
+        }
         ImGui::Text("Page %d of %d", viewer.current_page + 1, (int)viewer.document.pages.size());
-        ImGui::SameLine(0.0f, 24.0f);
+        ImGui::SameLine(0.0f, STATUS_GAP);
         ImGui::Text("%d%%", viewer_zoom_percent(viewer));
-        ImGui::SameLine(0.0f, 24.0f);
+        ImGui::SameLine(0.0f, STATUS_GAP);
+        ImGui::Text("%zu markups, %d selected", tab->markups.size(), selected);
+        ImGui::SameLine(0.0f, STATUS_GAP);
+        ImGui::TextUnformatted(tab->allow_editing ? "editing existing markups allowed"
+                                                  : "existing markups read-only");
+        ImGui::SameLine(0.0f, STATUS_GAP);
         ImGui::TextUnformatted(viewer.path.c_str());
     }
     else
@@ -508,22 +707,135 @@ static void draw_status_bar(float height)
     ImGui::EndChild();
 }
 
+// Error messages, and the questions about unsaved changes.
+static void draw_dialogs()
+{
+    if (gui.show_error)
+    {
+        ImGui::OpenPopup(ERROR_TITLE);
+        gui.show_error = false;
+    }
+    if (ImGui::BeginPopupModal(ERROR_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::TextUnformatted(gui.error_message.c_str());
+        if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (gui.close_tab_request >= 0)
+    {
+        ImGui::OpenPopup(CLOSE_TITLE);
+    }
+    if (ImGui::BeginPopupModal(CLOSE_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        int index = gui.close_tab_request;
+        if (index < 0 || index >= (int)gui.tabs.size())
+        {
+            gui.close_tab_request = -1;
+            ImGui::CloseCurrentPopup();
+        }
+        else
+        {
+            DocumentTab& tab = gui.tabs[(size_t)index];
+            ImGui::Text("%s has unsaved changes.", editor_title(tab).c_str());
+            if (ImGui::Button("Save"))
+            {
+                if (save_tab(tab, false))
+                {
+                    close_tab(index);
+                }
+                gui.close_tab_request = -1;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Don't save"))
+            {
+                close_tab(index);
+                gui.close_tab_request = -1;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            {
+                gui.close_tab_request = -1;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+    }
+
+    if (gui.quit_request)
+    {
+        ImGui::OpenPopup(QUIT_TITLE);
+        gui.quit_request = false;
+    }
+    if (ImGui::BeginPopupModal(QUIT_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::TextUnformatted("Some documents have unsaved changes.");
+        if (ImGui::Button("Save all"))
+        {
+            bool saved = true;
+            for (DocumentTab& tab : gui.tabs)
+            {
+                saved = saved && (!tab.dirty || save_tab(tab, false));
+            }
+            ImGui::CloseCurrentPopup();
+            if (saved)
+            {
+                gui.quit_confirmed = true;
+                PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Don't save"))
+        {
+            ImGui::CloseCurrentPopup();
+            gui.quit_confirmed = true;
+            PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
 static void handle_shortcuts()
 {
-    Viewer& viewer = gui.viewer;
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+    {
+        return;
+    }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O))
     {
         open_file_dialog();
     }
-    if (!viewer.open || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+    DocumentTab* tab = active_tab();
+    if (tab == nullptr || !tab->viewer.open)
     {
         return;
     }
 
+    Viewer& viewer = tab->viewer;
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S))
+    {
+        save_tab(*tab, true);
+        return;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+    {
+        save_tab(*tab, false);
+        return;
+    }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W))
     {
-        viewer_close(viewer);
-        update_title();
+        request_close_tab(gui.active);
         return;
     }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Equal) ||
@@ -568,16 +880,98 @@ static void handle_shortcuts()
     }
 }
 
+// Opens a file in a new tab, or switches to its tab if it's already open.
 static void open_file(const std::string& path)
 {
-    log_clear_last_error();
-    if (!viewer_open(gui.viewer, path))
+    for (size_t i = 0; i < gui.tabs.size(); i++)
     {
-        gui.error_message = path + "\n\n" + log_last_error();
-        gui.show_error = true;
+        if (file_same(gui.tabs[i].viewer.path, path))
+        {
+            gui.select_tab = (int)i;
+            return;
+        }
+    }
+
+    log_clear_last_error();
+    DocumentTab tab;
+    tab.id = gui.next_tab_id++;
+    tab.viewer.dpi_scale = gui.dpi_scale;
+    if (!editor_open(tab, path))
+    {
+        show_error(path + "\n\n" + log_last_error());
         return;
     }
+    gui.tabs.push_back(std::move(tab));
+    gui.select_tab = (int)gui.tabs.size() - 1;
+    gui.active = gui.select_tab;
     update_title();
+}
+
+// Saves the tab to its file, or asks for a new file first (Save As). Shows an error and
+// returns false if saving fails or is cancelled.
+static bool save_tab(DocumentTab& tab, bool choose_file)
+{
+    std::string path = tab.viewer.path;
+    if (choose_file && !save_file_dialog(path))
+    {
+        return false;
+    }
+    for (const DocumentTab& other : gui.tabs)
+    {
+        if (&other != &tab && file_same(other.viewer.path, path))
+        {
+            show_error("Can't save as " + path +
+                       "\n\nThat file is open in another tab. Close that tab first.");
+            return false;
+        }
+    }
+
+    log_clear_last_error();
+    if (!editor_save(tab, path))
+    {
+        show_error("Can't save " + path + "\n\n" + log_last_error());
+        return false;
+    }
+    update_title();
+    return true;
+}
+
+// Closing a tab with unsaved changes asks first.
+static void request_close_tab(int index)
+{
+    if (index < 0 || index >= (int)gui.tabs.size())
+    {
+        return;
+    }
+    if (gui.tabs[(size_t)index].dirty)
+    {
+        gui.close_tab_request = index;
+        return;
+    }
+    close_tab(index);
+}
+
+// The selected tab stays selected; closing the selected tab selects its neighbour.
+static void close_tab(int index)
+{
+    editor_close(gui.tabs[(size_t)index]);
+    gui.tabs.erase(gui.tabs.begin() + index);
+    if (index < gui.active)
+    {
+        gui.active--;
+    }
+    if (gui.active >= (int)gui.tabs.size())
+    {
+        gui.active = (int)gui.tabs.size() - 1;
+    }
+    gui.select_tab = gui.active;
+    update_title();
+}
+
+static void show_error(const std::string& message)
+{
+    gui.error_message = message;
+    gui.show_error = true;
 }
 
 // The standard Windows open dialog, PDFs only.
@@ -603,13 +997,38 @@ static void open_file_dialog()
     }
 }
 
+// The standard Windows save dialog. path is the suggested name in, the chosen one out. Returns
+// false if cancelled.
+static bool save_file_dialog(std::string& path)
+{
+    std::vector<wchar_t> suggested;
+    wchar_t file_name[MAX_PATH] = {};
+    if (utf8_to_wide(path, suggested) && suggested.size() < MAX_PATH)
+    {
+        memcpy(file_name, suggested.data(), suggested.size() * sizeof(wchar_t));
+    }
+    OPENFILENAMEW dialog = {};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = gui.hwnd;
+    dialog.lpstrFilter = L"PDF files (*.pdf)\0*.pdf\0";
+    dialog.lpstrFile = file_name;
+    dialog.nMaxFile = MAX_PATH;
+    dialog.lpstrDefExt = L"pdf";
+    dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    if (!GetSaveFileNameW(&dialog))
+    {
+        return false;
+    }
+    return utf8_from_wide(file_name, path);
+}
+
 static void update_title()
 {
-    std::string title = "pdf";
-    if (gui.viewer.open)
+    std::string title = APP_TITLE;
+    DocumentTab* tab = active_tab();
+    if (tab != nullptr && tab->viewer.open)
     {
-        size_t slash = gui.viewer.path.find_last_of("\\/");
-        title = gui.viewer.path.substr(slash == std::string::npos ? 0 : slash + 1) + " - pdf";
+        title = editor_title(*tab) + " - " + APP_TITLE;
     }
 
     std::vector<wchar_t> wide;
@@ -619,7 +1038,9 @@ static void update_title()
     }
 }
 
-// pdf-gui.exe [file.pdf] [--zoom percent] [--page number] [--screenshot out.bmp]
+// pdf-gui.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]
+// [--test-move dx dy] [--test-delete] [--save-as out.pdf] [--screenshot out.bmp]. All but the
+// file are for checking the GUI without a person.
 static void read_command_line()
 {
     int count = 0;
@@ -632,6 +1053,12 @@ static void read_command_line()
     std::string file;
     int zoom_percent = 0;
     int page_number = 0;
+    bool allow_editing = false;
+    int select_markup = 0;
+    double move_x = 0.0;
+    double move_y = 0.0;
+    bool delete_selected = false;
+    std::string save_as;
     for (int i = 1; i < count; i++)
     {
         std::string argument;
@@ -644,6 +1071,41 @@ static void read_command_line()
             std::string number;
             utf8_from_wide(arguments[i + 1], number);
             page_number = atoi(number.c_str());
+            i++;
+            continue;
+        }
+        if (argument == "--test-move" && i + 2 < count)
+        {
+            std::string x;
+            std::string y;
+            utf8_from_wide(arguments[i + 1], x);
+            utf8_from_wide(arguments[i + 2], y);
+            move_x = atof(x.c_str());
+            move_y = atof(y.c_str());
+            i += 2;
+            continue;
+        }
+        if (argument == "--test-delete")
+        {
+            delete_selected = true;
+            continue;
+        }
+        if (argument == "--save-as" && i + 1 < count)
+        {
+            utf8_from_wide(arguments[i + 1], save_as);
+            i++;
+            continue;
+        }
+        if (argument == "--allow-editing")
+        {
+            allow_editing = true;
+            continue;
+        }
+        if (argument == "--select" && i + 1 < count)
+        {
+            std::string number;
+            utf8_from_wide(arguments[i + 1], number);
+            select_markup = atoi(number.c_str());
             i++;
             continue;
         }
@@ -669,14 +1131,45 @@ static void read_command_line()
     {
         open_file(file);
     }
-    if (zoom_percent > 0 && gui.viewer.open)
+    DocumentTab* tab = active_tab();
+    if (tab == nullptr)
     {
-        gui.viewer.zoom_request = ZoomRequest::EXACT;
-        gui.viewer.zoom_target = zoom_percent / 100.0;
+        return;
     }
-    if (page_number > 0 && gui.viewer.open)
+    if (zoom_percent > 0)
     {
-        gui.viewer.page_request = page_number - 1;
+        tab->viewer.zoom_request = ZoomRequest::EXACT;
+        tab->viewer.zoom_target = zoom_percent / 100.0;
+    }
+    if (page_number > 0)
+    {
+        tab->viewer.page_request = page_number - 1;
+    }
+    tab->allow_editing = allow_editing;
+    if (select_markup > 0 && select_markup <= (int)tab->markups.size())
+    {
+        tab->markups[(size_t)select_markup - 1].selected = true;
+        tab->show_properties = true;
+    }
+
+    // The same steps a mouse drag, the Delete key and Save As take.
+    for (EditorMarkup& markup : tab->markups)
+    {
+        if (markup.selected && editor_markup_editable(*tab, markup) &&
+            (move_x != 0.0 || move_y != 0.0))
+        {
+            markup.move_x += move_x;
+            markup.move_y += move_y;
+            tab->dirty = true;
+        }
+    }
+    if (delete_selected)
+    {
+        editor_delete_selected(*tab);
+    }
+    if (!save_as.empty() && !editor_save(*tab, save_as))
+    {
+        log_error("test: can't save to %s", save_as.c_str());
     }
 }
 

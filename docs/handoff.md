@@ -7,13 +7,12 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- Milestones 0-3 done and committed; each reviewed (code-review skill) and fixed before commit.
-- Plan for the rest agreed with the owner (docs/design.md, docs/TASKS.md): M4 editor core,
-  M5 tools and stamps, M6 Windows integration, then the move to the `hanko` repo.
-- M4 in progress. Done and committed (`1895c72`): stamp writer groundwork, alpha compositing,
-  per-annotation rendering, saving moved/deleted markups, tests (132 pass).
-- Next in M4: the GUI half: viewer annotation layer, wheel zoom + middle pan, select / move /
-  delete with the read-only toggle, context menu, Save / Save As, tabs, properties window.
+- Milestones 0-4 done and committed; each reviewed (code-review skill) and fixed before commit.
+- M4 (editor core): markups as their own clickable layer, select/move/delete, read-only toggle
+  for existing markups (off by default), context menu, wheel zoom + middle pan, tabs with a `*`
+  for unsaved changes, Save / Save As (one incremental update), properties window, idle sleep.
+- Next: M5 tools and stamps (toolbar Text/Date/Line/Pen, stamps panel with keys 1-9, save a
+  selection as a stamp, settings dialog), then M6 Windows integration, then the repo move.
 - Open owner checks: Foxit check of `annotate` (M1) and `render` (M2) output; try the viewer.
 - dev-standards cpp.md has an uncommitted edit (simple #define constants allowed) for the owner
   to review and commit.
@@ -27,7 +26,10 @@ Last updated: 2026-12-08.
 build.bat           debug / "release" build, finds MSVC via vswhere
 compile_flags.txt   clangd flags, keep in step with build.bat
 src/cli/            pdf.exe: main (dispatch), commands (info dump annotate render test), tests
-src/gui/            pdf-gui.exe: gui_main (window, D3D11, menus), viewer (layout, zoom), texture
+src/gui/            pdf-gui.exe: gui_main (window, tabs, menus, toolbar, dialogs), editor (markup
+                    layer, selection, save), viewer (layout, zoom, pan), texture
+src/stamp/          stamp_template, markup (writes new markups and moves/deletes existing ones)
+src/ini.*, src/settings.*   hand-parsed INI; settings in %APPDATA%\Hanko
 third-party/imgui/  Dear ImGui, git submodule at v1.93.1 (clone with --recursive)
 src/log.*           log_info/warning/error (stderr), log_output/_bytes (stdout)
 src/utf8.*          UTF-8 <-> UTF-16 at the Windows edge
