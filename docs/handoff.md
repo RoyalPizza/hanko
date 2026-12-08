@@ -7,11 +7,12 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- Milestone 0 (CLI) done and committed (`2be1ec3`).
-- Milestone 1 (PDF read and write) code done 2026-12-08, not committed yet. All tasks ticked
-  except the last done check: the owner has to open the annotated test copy in Foxit and confirm
-  the red square shows with its author and date and the page is otherwise unchanged.
-- Next: after the owner's Foxit check and commit, Milestone 2 (rasterize), first task `bitmap`.
+- Milestones 0, 1, 2 done and committed (`2be1ec3`, `340f364`, `bfd22bd`). Each milestone got a
+  code review (code-review skill, medium) and all findings were fixed before committing.
+- The owner asked (2026-12-08): build the rest of the app; after each milestone, review and
+  commit.
+- Open owner checks: Foxit check of `annotate` output (M1) and of `render` output (M2).
+- Next: Milestone 3 (viewer GUI with Dear ImGui v1.93.1).
 
 ## Repo state
 
@@ -38,6 +39,8 @@ src/pdf/pdf_filter.*     FlateDecode + PNG/TIFF predictors (others report unsupp
 src/pdf/pdf_serialize.*  objects back to PDF syntax
 src/pdf/pdf_writer.*     incremental update (xref table or xref stream to match the file)
 src/pdf/pdf_date.*       current local time as a PDF date
+src/render/              geometry, path, raster (coverage), stroke, bitmap (BMP), pdf_render
+src/font/                font_truetype, font_encoding (WinAnsi, glyph names), pdf_font
 CLAUDE.md           binding rules for agents
 docs/design.md      design, milestones 0-4+
 docs/TASKS.md       task list per milestone, notes
@@ -51,7 +54,8 @@ Git repo on `main`, one commit, no remote.
 ## How to check things
 
 - `.\build.bat` (debug) or `.\build.bat release`, by full path from PowerShell.
-- `bin\pdf.exe test`: 75 checks, must all pass.
+- `bin\pdf.exe test`: 108 checks, must all pass.
+- `bin\pdf.exe render <file> <page> <out.bmp> [dpi]`; view BMPs by converting to PNG.
 - `bin\pdf.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.
 - `bin\pdf.exe annotate <in> <out> [page]`: never on an original; refuses `out == in`.
 
