@@ -1,9 +1,7 @@
-#include "file.hpp"
+#include "commands.hpp"
 #include "log.hpp"
-#include "pdf/pdf_header.hpp"
 #include "utf8.hpp"
 
-#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,6 +10,9 @@ enum class Command
 {
     HELP,
     INFO,
+    DUMP,
+    ANNOTATE,
+    TEST,
 };
 
 struct CommandInfo
@@ -22,51 +23,60 @@ struct CommandInfo
 };
 
 constexpr CommandInfo COMMANDS[] = {
-    { .name = "help", .command = Command::HELP, .usage = "help                show this text" },
-    { .name = "info", .command = Command::INFO, .usage = "info <file.pdf>     PDF version" },
+    { .name = "help",
+      .command = Command::HELP,
+      .usage = "help                              show this text" },
+    { .name = "info",
+      .command = Command::INFO,
+      .usage = "info <file.pdf>                   version, pages, sizes" },
+    { .name = "dump",
+      .command = Command::DUMP,
+      .usage = "dump <file.pdf> [trailer | <number> [stream] | annots <page>]   objects as PDF "
+               "syntax" },
+    { .name = "annotate",
+      .command = Command::ANNOTATE,
+      .usage = "annotate <in.pdf> <out.pdf> [page]   copy with a test annotation appended" },
+    { .name = "test",
+      .command = Command::TEST,
+      .usage = "test                              run the built-in tests" },
 };
 
-constexpr int EXIT_OK = 0;
-constexpr int EXIT_FAILED = 1;
-
 static bool find_command(std::string_view name, Command& command);
-static int run_command(Command command, const std::vector<std::string>& args);
-static int run_help();
-static int run_info(const std::vector<std::string>& args);
+static int run_command(Command command, const std::vector<std::string>& arguments);
 static void print_usage();
 
 int wmain(int argc, wchar_t** argv)
 {
     log_init();
 
-    std::vector<std::string> args;
+    std::vector<std::string> arguments;
     for (int i = 1; i < argc; i++)
     {
-        std::string arg;
-        if (!utf8_from_wide(argv[i], arg))
+        std::string argument;
+        if (!utf8_from_wide(argv[i], argument))
         {
             log_error("argument %d is not valid text", i);
             return EXIT_FAILED;
         }
-        args.push_back(arg);
+        arguments.push_back(argument);
     }
 
-    if (args.empty())
+    if (arguments.empty())
     {
         print_usage();
         return EXIT_FAILED;
     }
 
     Command command = Command::HELP;
-    if (!find_command(args[0], command))
+    if (!find_command(arguments[0], command))
     {
-        log_error("unknown command: %s", args[0].c_str());
+        log_error("unknown command: %s", arguments[0].c_str());
         print_usage();
         return EXIT_FAILED;
     }
 
-    args.erase(args.begin());
-    return run_command(command, args);
+    arguments.erase(arguments.begin());
+    return run_command(command, arguments);
 }
 
 static bool find_command(std::string_view name, Command& command)
@@ -83,49 +93,28 @@ static bool find_command(std::string_view name, Command& command)
     return false;
 }
 
-static int run_command(Command command, const std::vector<std::string>& args)
+static int run_command(Command command, const std::vector<std::string>& arguments)
 {
     switch (command)
     {
         case Command::HELP:
-            return run_help();
+            print_usage();
+            return EXIT_OK;
 
         case Command::INFO:
-            return run_info(args);
+            return command_info(arguments);
+
+        case Command::DUMP:
+            return command_dump(arguments);
+
+        case Command::ANNOTATE:
+            return command_annotate(arguments);
+
+        case Command::TEST:
+            return command_test(arguments);
     }
 
     return EXIT_FAILED;
-}
-
-static int run_help()
-{
-    print_usage();
-    return EXIT_OK;
-}
-
-static int run_info(const std::vector<std::string>& args)
-{
-    if (args.size() != 1)
-    {
-        log_error("usage: pdf info <file.pdf>");
-        return EXIT_FAILED;
-    }
-
-    std::vector<uint8_t> data;
-    if (!file_read_all(args[0], data))
-    {
-        return EXIT_FAILED;
-    }
-
-    PdfVersion version;
-    if (!pdf_header_parse(data, version))
-    {
-        log_error("not a PDF (no %%PDF- header): %s", args[0].c_str());
-        return EXIT_FAILED;
-    }
-
-    log_output("PDF %d.%d", version.major, version.minor);
-    return EXIT_OK;
 }
 
 static void print_usage()

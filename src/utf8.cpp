@@ -10,8 +10,8 @@ bool utf8_from_wide(const wchar_t* wide, std::string& out)
         return true;
     }
 
-    int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr,
-                                  nullptr);
+    int len =
+        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr, nullptr);
     if (len <= 0)
     {
         return false;
@@ -48,8 +48,8 @@ bool utf8_to_wide(std::string_view text, std::vector<wchar_t>& out)
     }
 
     out.resize((size_t)len + 1);
-    int written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
-                                      (int)text.size(), out.data(), len);
+    int written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), (int)text.size(),
+                                      out.data(), len);
     if (written != len)
     {
         out.clear();

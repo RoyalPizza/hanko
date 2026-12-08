@@ -7,32 +7,53 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- Milestone 0 (CLI) done 2026-12-08. `bin\pdf.exe info <file>` prints the PDF version. Debug and
-  release build with zero warnings.
-- Next: Milestone 1, first task in `docs/TASKS.md` (`pdf_lexer`).
-- Nothing committed yet; the owner decides when.
+- Milestone 0 (CLI) done and committed (`2be1ec3`).
+- Milestone 1 (PDF read and write) code done 2026-12-08, not committed yet. All tasks ticked
+  except the last done check: the owner has to open the annotated test copy in Foxit and confirm
+  the red square shows with its author and date and the page is otherwise unchanged.
+- Next: after the owner's Foxit check and commit, Milestone 2 (rasterize), first task `bitmap`.
 
 ## Repo state
 
 ```
 .gitignore          bin/, obj/, samples/
 .gitattributes      LF, CRLF for .bat
+.clang-format       the standard's formatting; run clang-format -i after edits
 build.bat           debug / "release" build, finds MSVC via vswhere
 compile_flags.txt   clangd flags, keep in step with build.bat
-src/main.cpp        wmain, command dispatch (help, info)
-src/log.*           log_info/warning/error (stderr), log_output (stdout)
+src/main.cpp        wmain, command dispatch
+src/commands.*      CLI commands: info, dump, annotate, test
+src/tests.*         built-in tests (pdf test), incl. in-memory test PDFs
+src/log.*           log_info/warning/error (stderr), log_output/_bytes (stdout)
 src/utf8.*          UTF-8 <-> UTF-16 at the Windows edge
-src/file.*          file_read_all (UTF-8 path, _wfopen)
-src/pdf/pdf_header.*   %PDF- header and version
+src/file.*          file_read_all, file_write_all (temp + MoveFileExW), file_same
+src/compress/       checksum (Adler-32), inflate, deflate (fixed Huffman + LZ77)
+src/pdf/pdf_header.*     %PDF- header and version
+src/pdf/pdf_object.*     object model; DICT keys/values as parallel arrays
+src/pdf/pdf_lexer.*      tokens, §7.2
+src/pdf/pdf_parser.*     objects, indirect objects, stream start
+src/pdf/pdf_xref.*       xref tables, xref streams, hybrid, /Prev chain, rebuild by scanning
+src/pdf/pdf_document.*   open, object cache, object streams, stream decoding, page tree
+src/pdf/pdf_filter.*     FlateDecode + PNG/TIFF predictors (others report unsupported)
+src/pdf/pdf_serialize.*  objects back to PDF syntax
+src/pdf/pdf_writer.*     incremental update (xref table or xref stream to match the file)
+src/pdf/pdf_date.*       current local time as a PDF date
 CLAUDE.md           binding rules for agents
 docs/design.md      design, milestones 0-4+
-docs/TASKS.md       task list per milestone
+docs/TASKS.md       task list per milestone, notes
 docs/handoff.md     this file
 docs/sample-findings.md   what the sample PDF contains and how its markups are stored
 samples/            one sample PDF (ignored by git, work document)
 ```
 
-Git repo on `main`, no commits yet, no remote.
+Git repo on `main`, one commit, no remote.
+
+## How to check things
+
+- `.\build.bat` (debug) or `.\build.bat release`, by full path from PowerShell.
+- `bin\pdf.exe test`: 75 checks, must all pass.
+- `bin\pdf.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.
+- `bin\pdf.exe annotate <in> <out> [page]`: never on an original; refuses `out == in`.
 
 ## Decisions made
 
@@ -44,14 +65,18 @@ Git repo on `main`, no commits yet, no remote.
 - Milestones: 0 CLI, 1 PDF read and write, 2 rasterize, 3 viewer GUI, 4+ features one at a time.
 - Bluebeam is only an example of another stamping app. Don't model the design on it.
 - Target PDFs: mostly like the sample (checklists/forms exported from Excel/Word). Build for those.
+- Only the filters the samples need (Flate). Encrypted files are refused with a clear error.
+- Writer refuses files whose xref was rebuilt (damaged) for now.
 - Reference viewer for checking renders and edits: Foxit PDF Reader (installed).
-- Executable: `pdf.exe` for now; the owner picks a real name later.
+- The app is called **Bun**. Executable stays `pdf.exe` until the final milestone, when the
+  project moves to a new GitHub repo `bun` cloned at `D:\royal-git\bun` and the exe becomes
+  `bun.exe`.
 - Project stays at `D:\local-git\pdf`. Standards at `D:\royal-git\dev-standards`.
 - Git: no Claude co-author line in commits. Commit only when asked.
 
 ## Environment
 
-- Windows 11, Visual Studio Community 2026 (18.9) for MSVC, Foxit PDF Reader.
+- Windows 11, Visual Studio Community 2026 (18.9) for MSVC, Foxit PDF Reader, clang-format 22.
 - Python is available for throwaway analysis scripts outside the repo (not project code).
 
 ## Open questions

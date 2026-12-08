@@ -4,7 +4,7 @@ Status: draft, 2026-12-08.
 
 ## Goal
 
-A personal Windows PDF editor for stamping PDFs: open a PDF, place stamps (initials, signature,
+**Bun**: a personal Windows PDF editor for stamping PDFs: open a PDF, place stamps (initials, signature,
 date, custom text), and save. The stamped file is then uploaded (e.g. to M-Files) and reviewed in
 whatever PDF viewer the reviewer uses.
 
@@ -183,6 +183,12 @@ Dear ImGui window for opening and viewing. Very simple, no editing.
 One major feature at a time, each its own milestone: stamps (text, date, initials/signature
 ink), markup list, and whatever comes next. Each feature is designed in this doc before it is
 built.
+
+### Final milestone: Move to the bun repo
+
+The owner creates a GitHub repo `bun` and clones it to `D:\royal-git\bun`. The whole project
+moves there, with its git history, and the executable becomes `bun.exe`. Paths in CLAUDE.md
+and the docs are updated to the new location.
 
 ## Open questions
 

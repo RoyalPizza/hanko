@@ -1,0 +1,23 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+// The CLI commands. Each takes the arguments after the command name and returns the process
+// exit code.
+
+constexpr int EXIT_OK = 0;
+constexpr int EXIT_FAILED = 1;
+
+// info <file.pdf>: version, xref kind, page sizes, rotation, annotation counts.
+int command_info(const std::vector<std::string>& arguments);
+
+// dump <file.pdf> [trailer | <number> [stream] | annots <page>]: objects as PDF syntax.
+int command_dump(const std::vector<std::string>& arguments);
+
+// annotate <in.pdf> <out.pdf> [page]: writes a copy with a test square annotation appended as
+// an incremental update.
+int command_annotate(const std::vector<std::string>& arguments);
+
+// test: runs the built-in tests.
+int command_test(const std::vector<std::string>& arguments);

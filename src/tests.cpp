@@ -1,0 +1,685 @@
+#include "tests.hpp"
+
+#include "compress/checksum.hpp"
+#include "compress/deflate.hpp"
+#include "compress/inflate.hpp"
+#include "log.hpp"
+#include "pdf/pdf_document.hpp"
+#include "pdf/pdf_filter.hpp"
+#include "pdf/pdf_lexer.hpp"
+#include "pdf/pdf_object.hpp"
+#include "pdf/pdf_parser.hpp"
+#include "pdf/pdf_serialize.hpp"
+#include "pdf/pdf_writer.hpp"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+struct TestRun
+{
+    int checks = 0;
+    int failures = 0;
+};
+
+// A PDF assembled in memory, remembering where each object starts.
+struct TestPdf
+{
+    std::string text;
+    std::vector<size_t> offsets; // by object number
+};
+
+static void check(TestRun& run, bool ok, const char* what);
+static std::vector<uint8_t> to_bytes(const std::string& text);
+static bool bytes_equal(const std::vector<uint8_t>& bytes, const std::string& text);
+static void test_adler32(TestRun& run);
+static void test_inflate_vectors(TestRun& run);
+static void test_deflate_round_trip(TestRun& run);
+static void test_lexer(TestRun& run);
+static void test_parser(TestRun& run);
+static void test_serialize_round_trip(TestRun& run);
+static void test_png_predictor(TestRun& run);
+static void test_classic_document(TestRun& run);
+static void test_xref_stream_document(TestRun& run);
+static void test_broken_xref(TestRun& run);
+static void test_update(TestRun& run, const std::string& pdf, bool expect_xref_stream,
+                        const char* name);
+static std::string build_classic_pdf();
+static std::string build_xref_stream_pdf(bool hybrid);
+static void test_hybrid_document(TestRun& run);
+static void test_stale_xref_entry(TestRun& run);
+static void pdf_begin(TestPdf& pdf);
+static void pdf_add_object(TestPdf& pdf, int number, const std::string& body);
+static void pdf_add_stream(TestPdf& pdf, int number, const std::string& dictionary,
+                           const std::vector<uint8_t>& data);
+static void put_big_endian(std::vector<uint8_t>& out, uint64_t value, int width);
+
+int tests_run()
+{
+    TestRun run;
+    test_adler32(run);
+    test_inflate_vectors(run);
+    test_deflate_round_trip(run);
+    test_lexer(run);
+    test_parser(run);
+    test_serialize_round_trip(run);
+    test_png_predictor(run);
+    test_classic_document(run);
+    test_xref_stream_document(run);
+    test_broken_xref(run);
+    test_hybrid_document(run);
+    test_stale_xref_entry(run);
+    test_update(run, build_classic_pdf(), false, "update (xref table)");
+    test_update(run, build_xref_stream_pdf(false), true, "update (xref stream)");
+    test_update(run, build_xref_stream_pdf(true), false, "update (hybrid)");
+
+    log_info("%d checks, %d failed", run.checks, run.failures);
+    return run.failures;
+}
+
+static void check(TestRun& run, bool ok, const char* what)
+{
+    run.checks++;
+    if (!ok)
+    {
+        run.failures++;
+        log_error("FAILED: %s", what);
+    }
+}
+
+static std::vector<uint8_t> to_bytes(const std::string& text)
+{
+    return std::vector<uint8_t>(text.begin(), text.end());
+}
+
+static bool bytes_equal(const std::vector<uint8_t>& bytes, const std::string& text)
+{
+    return bytes.size() == text.size() && memcmp(bytes.data(), text.data(), text.size()) == 0;
+}
+
+static void test_adler32(TestRun& run)
+{
+    // RFC 1950's algorithm; "Wikipedia" is the well-known example value.
+    const char* text = "Wikipedia";
+    check(run, checksum_adler32(1, (const uint8_t*)text, strlen(text)) == 0x11E60398,
+          "adler32 of Wikipedia");
+    check(run, checksum_adler32(1, nullptr, 0) == 1, "adler32 of nothing");
+}
+
+// Reference data made by zlib (Python's zlib module), one per Deflate block type.
+static void test_inflate_vectors(TestRun& run)
+{
+    const uint8_t fixed[] = { 0x78, 0xDA, 0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x57,
+                              0xC8, 0x40, 0x27, 0x01, 0x68, 0x03, 0x08, 0xB1 };
+    std::vector<uint8_t> out;
+    check(run, inflate_zlib(fixed, sizeof(fixed), out), "inflate fixed block");
+    check(run, bytes_equal(out, "hello hello hello hello"), "inflate fixed block output");
+
+    const uint8_t stored[] = { 0x78, 0x01, 0x01, 0x0A, 0x00, 0xF5, 0xFF, 0x61, 0x62, 0x63, 0x64,
+                               0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x15, 0x86, 0x03, 0xF8 };
+    check(run, inflate_zlib(stored, sizeof(stored), out), "inflate stored block");
+    check(run, bytes_equal(out, "abcdefghij"), "inflate stored block output");
+
+    const uint8_t dynamic[] = {
+        0x78, 0xDA, 0xA5, 0xD5, 0xC9, 0x11, 0xC2, 0x50, 0x0C, 0x04, 0xD1, 0x3B, 0x51, 0x28, 0x02,
+        0xCA, 0xD2, 0x78, 0x25, 0x06, 0x27, 0xC1, 0x62, 0xC0, 0x2C, 0xFE, 0x60, 0x30, 0x5B, 0xF4,
+        0x14, 0xA4, 0xD0, 0x67, 0x55, 0xDF, 0x5E, 0x8D, 0xDA, 0x7E, 0xE8, 0x2C, 0x5B, 0xD8, 0x7D,
+        0xDF, 0xD9, 0x75, 0xEA, 0xD7, 0x47, 0x5B, 0x8D, 0xE9, 0x39, 0xD8, 0x36, 0xBD, 0xEC, 0x30,
+        0x9D, 0x2F, 0x37, 0x4B, 0x8F, 0x6E, 0xFC, 0x9F, 0x4F, 0xCB, 0xCF, 0xDB, 0x36, 0x69, 0x37,
+        0xB7, 0xCC, 0x43, 0x79, 0x51, 0x56, 0x75, 0x33, 0x6B, 0x7F, 0xBD, 0xC3, 0x3E, 0x60, 0x2F,
+        0xD8, 0xE7, 0xB0, 0x2F, 0x60, 0x5F, 0xC2, 0xBE, 0x82, 0x7D, 0x0D, 0xFB, 0x86, 0xFA, 0xC1,
+        0x00, 0xA9, 0x40, 0xA7, 0x04, 0x9D, 0x1A, 0x74, 0x8A, 0xD0, 0xA9, 0x42, 0xA7, 0x0C, 0x9D,
+        0x3A, 0x74, 0x0A, 0xD1, 0xA9, 0xC4, 0xA0, 0x12, 0x03, 0x6F, 0x21, 0x95, 0x18, 0x54, 0x62,
+        0x50, 0x89, 0x41, 0x25, 0x06, 0x95, 0x18, 0x54, 0x62, 0x50, 0x89, 0x41, 0x25, 0x8A, 0x4A,
+        0x14, 0x95, 0x28, 0xFC, 0x96, 0xA9, 0x44, 0x51, 0x89, 0xA2, 0x12, 0x45, 0x25, 0x8A, 0x4A,
+        0x14, 0x95, 0x28, 0x20, 0xF1, 0x0B, 0x37, 0xD5, 0x3D, 0x3E,
+    };
+    std::string expected;
+    char line[128];
+    for (int i = 0; i < 40; i++)
+    {
+        snprintf(line, sizeof(line),
+                 "Line %d: the quick brown fox jumps over the lazy dog. 0123456789\n", i);
+        expected += line;
+    }
+    check(run, inflate_zlib(dynamic, sizeof(dynamic), out), "inflate dynamic block");
+    check(run, bytes_equal(out, expected), "inflate dynamic block output");
+
+    // Truncated data fails but keeps what was decoded.
+    check(run, !inflate_zlib(dynamic, sizeof(dynamic) / 2, out), "inflate truncated data fails");
+    check(run, !out.empty() && out.size() < expected.size(),
+          "inflate truncated data keeps a prefix");
+
+    // A wrong checksum is reported.
+    uint8_t bad_checksum[sizeof(fixed)];
+    memcpy(bad_checksum, fixed, sizeof(fixed));
+    bad_checksum[sizeof(fixed) - 1] ^= 0xFF;
+    check(run, !inflate_zlib(bad_checksum, sizeof(bad_checksum), out),
+          "inflate detects a bad checksum");
+}
+
+static void test_deflate_round_trip(TestRun& run)
+{
+    std::vector<std::vector<uint8_t>> inputs;
+    inputs.push_back({});
+    inputs.push_back(to_bytes("a"));
+    inputs.push_back(std::vector<uint8_t>(1000, 'a'));
+    inputs.push_back(
+        to_bytes("q Q 0 0 m 10 10 l S q Q 0 0 m 10 10 l S BT /F1 12 Tf (Hello) Tj ET"));
+
+    // Pseudo-random bytes: no matches, all literals, longer than the window.
+    std::vector<uint8_t> noise(100000);
+    uint32_t seed = 12345;
+    for (uint8_t& byte : noise)
+    {
+        seed = seed * 1103515245u + 12345u;
+        byte = (uint8_t)(seed >> 16);
+    }
+    inputs.push_back(noise);
+
+    // Repeats far apart, to exercise long distances.
+    std::vector<uint8_t> spaced;
+    for (int i = 0; i < 3; i++)
+    {
+        spaced.insert(spaced.end(), noise.begin(), noise.begin() + 20000);
+    }
+    inputs.push_back(spaced);
+
+    for (size_t i = 0; i < inputs.size(); i++)
+    {
+        std::vector<uint8_t> compressed;
+        std::vector<uint8_t> decompressed;
+        deflate_zlib(inputs[i].data(), inputs[i].size(), compressed);
+        bool ok = inflate_zlib(compressed.data(), compressed.size(), decompressed) &&
+                  decompressed == inputs[i];
+        char what[64];
+        snprintf(what, sizeof(what), "deflate round trip, input %zu", i);
+        check(run, ok, what);
+    }
+
+    std::vector<uint8_t> compressed;
+    deflate_zlib(inputs[2].data(), inputs[2].size(), compressed);
+    check(run, compressed.size() < 50, "deflate compresses a run");
+}
+
+static void test_lexer(TestRun& run)
+{
+    std::string text = "123 -4.5 .5 +7 (a\\(b\\)c\\n\\101) <48 65 6C6C6F> <414> /A#20B true "
+                       "% comment\n[ ] << >> 1 0 R {";
+    PdfLexer lexer;
+    pdf_lexer_init(lexer, (const uint8_t*)text.data(), text.size(), 0);
+    PdfToken token;
+
+    check(run,
+          pdf_lexer_next(lexer, token) && token.type == PdfTokenType::INTEGER &&
+              token.integer == 123,
+          "lex integer");
+    check(run,
+          pdf_lexer_next(lexer, token) && token.type == PdfTokenType::REAL && token.real == -4.5,
+          "lex negative real");
+    check(run,
+          pdf_lexer_next(lexer, token) && token.type == PdfTokenType::REAL && token.real == 0.5,
+          "lex real without leading digit");
+    check(run,
+          pdf_lexer_next(lexer, token) && token.type == PdfTokenType::INTEGER &&
+              token.integer == 7,
+          "lex integer with plus sign");
+    check(run,
+          pdf_lexer_next(lexer, token) && token.type == PdfTokenType::STRING &&
+              token.text == "a(b)c\nA",
+          "lex literal string escapes");
+    check(run,
+          pdf_lexer_next(lexer, token) && token.type == PdfTokenType::STRING &&
+              token.text == "Hello",
+          "lex hex string with spaces");
+    check(run,
+          pdf_lexer_next(lexer, token) && token.type == PdfTokenType::STRING && token.text == "A@",
+          "lex odd hex string");
+    check(run,
+          pdf_lexer_next(lexer, token) && token.type == PdfTokenType::NAME && token.text == "A B",
+          "lex name escape");
+    check(run, pdf_lexer_next(lexer, token) && pdf_token_is_keyword(token, "true"), "lex keyword");
+    check(run, pdf_lexer_next(lexer, token) && token.type == PdfTokenType::ARRAY_BEGIN,
+          "lex comment skipped, array begin");
+    check(run, pdf_lexer_next(lexer, token) && token.type == PdfTokenType::ARRAY_END,
+          "lex array end");
+    check(run, pdf_lexer_next(lexer, token) && token.type == PdfTokenType::DICTIONARY_BEGIN,
+          "lex dict begin");
+    check(run, pdf_lexer_next(lexer, token) && token.type == PdfTokenType::DICTIONARY_END,
+          "lex dict end");
+    check(run, pdf_lexer_next(lexer, token) && token.type == PdfTokenType::INTEGER,
+          "lex ref number");
+    check(run, pdf_lexer_next(lexer, token) && token.type == PdfTokenType::INTEGER,
+          "lex ref generation");
+    check(run, pdf_lexer_next(lexer, token) && pdf_token_is_keyword(token, "R"), "lex R");
+    check(run, pdf_lexer_next(lexer, token) && token.type == PdfTokenType::PROC_BEGIN,
+          "lex brace");
+    check(run, !pdf_lexer_next(lexer, token) && token.type == PdfTokenType::END, "lex end");
+
+    // Nested parentheses need no escaping.
+    std::string nested = "(a(b)c)";
+    pdf_lexer_init(lexer, (const uint8_t*)nested.data(), nested.size(), 0);
+    check(run, pdf_lexer_next(lexer, token) && token.text == "a(b)c", "lex nested parentheses");
+}
+
+static void test_parser(TestRun& run)
+{
+    std::string text = "<< /Type /Page /Kids [1 0 R 2 0 R] /Count 2 /Box [0 0 612.5 792] /Empty "
+                       "<< >> /Name (x) >>";
+    PdfLexer lexer;
+    pdf_lexer_init(lexer, (const uint8_t*)text.data(), text.size(), 0);
+    PdfObject object;
+    check(run, pdf_parse_object(lexer, object) && object.type == PdfType::DICTIONARY,
+          "parse dict");
+    check(run, pdf_is_name(pdf_dictionary_get(object, "Type"), "Page"), "parse name value");
+
+    const PdfObject* kids = pdf_dictionary_get(object, "Kids");
+    check(run,
+          kids != nullptr && kids->type == PdfType::ARRAY && kids->items.size() == 2 &&
+              kids->items[1].type == PdfType::REFERENCE && kids->items[1].reference_number == 2,
+          "parse array of references");
+
+    const PdfObject* box = pdf_dictionary_get(object, "Box");
+    double value = 0.0;
+    check(run,
+          box != nullptr && box->items.size() == 4 && pdf_get_number(&box->items[2], value) &&
+              value == 612.5,
+          "parse numbers in array");
+
+    // "1 0 obj" with a stream.
+    std::string indirect = "7 0 obj\n<< /Length 5 >>\nstream\r\nhello\nendstream\nendobj";
+    pdf_lexer_init(lexer, (const uint8_t*)indirect.data(), indirect.size(), 0);
+    int number = 0;
+    int generation = 0;
+    size_t stream_start = 0;
+    check(run,
+          pdf_parse_indirect(lexer, number, generation, object, stream_start) && number == 7 &&
+              object.type == PdfType::STREAM && indirect.compare(stream_start, 5, "hello") == 0,
+          "parse indirect stream object");
+}
+
+static void test_serialize_round_trip(TestRun& run)
+{
+    std::string text =
+        "<</Type/Annot/Rect[1.5 -2 3 0.25]/T(Joe \\(x\\))/Bin<00FF>/Ref 4 0 R/N null"
+        "/B true/Weird#20Name 1/Sub<</A[]>>>>";
+    PdfLexer lexer;
+    pdf_lexer_init(lexer, (const uint8_t*)text.data(), text.size(), 0);
+    PdfObject object;
+    check(run, pdf_parse_object(lexer, object), "serialize: parse input");
+
+    std::string first;
+    pdf_serialize(object, first);
+    pdf_lexer_init(lexer, (const uint8_t*)first.data(), first.size(), 0);
+    PdfObject again;
+    std::string second;
+    check(run, pdf_parse_object(lexer, again), "serialize: parse output");
+    pdf_serialize(again, second);
+    check(run, first == second, "serialize round trip is stable");
+    check(run, first.find("/Weird#20Name 1") != std::string::npos, "serialize escapes names");
+    check(run, first.find("<00FF>") != std::string::npos, "serialize binary strings as hex");
+
+    std::string precise;
+    pdf_serialize(pdf_make_real(595.27559055), precise);
+    check(run, precise == "595.27559055", "serialize keeps real precision");
+    std::string tiny;
+    pdf_serialize(pdf_make_real(0.0000001), tiny);
+    check(run, tiny == "0.0000001", "serialize keeps small reals");
+}
+
+static void test_png_predictor(TestRun& run)
+{
+    // Two rows of 3 bytes: [1 2 3] stored with Up (filter 2), [4 5 6] with Sub (filter 1).
+    std::vector<uint8_t> encoded = { 2, 1, 2, 3, 1, 4, 1, 1 };
+    std::vector<uint8_t> compressed;
+    deflate_zlib(encoded.data(), encoded.size(), compressed);
+
+    PdfObject parameters = pdf_make_dictionary();
+    pdf_dictionary_set(parameters, "Predictor", pdf_make_int(12));
+    pdf_dictionary_set(parameters, "Columns", pdf_make_int(3));
+
+    std::vector<uint8_t> out;
+    PdfFilterResult result = pdf_filter_apply("FlateDecode", &parameters, compressed, out);
+    std::vector<uint8_t> expected = { 1, 2, 3, 4, 5, 6 };
+    check(run, result == PdfFilterResult::OK && out == expected, "PNG predictor Up and Sub");
+}
+
+static void test_classic_document(TestRun& run)
+{
+    std::string pdf = build_classic_pdf();
+    PdfDocument document;
+    document.data = to_bytes(pdf);
+    check(run, pdf_document_load(document), "classic: loads");
+    check(run, !document.repaired && !document.last_xref_is_stream,
+          "classic: xref table, not repaired");
+    check(run, document.pages.size() == 1, "classic: one page");
+    if (document.pages.size() != 1)
+    {
+        return;
+    }
+
+    const PdfPage& page = document.pages[0];
+    check(run, page.media_box[2] == 200.0 && page.media_box[3] == 100.0,
+          "classic: media box inherited");
+    check(run, page.rotate == 90, "classic: rotate");
+
+    const PdfObject* content = pdf_document_get(document, 4);
+    std::vector<uint8_t> decoded;
+    check(run,
+          content->type == PdfType::STREAM &&
+              pdf_document_decode_stream(document, *content, decoded) &&
+              bytes_equal(decoded, "0 0 m 10 10 l S"),
+          "classic: content stream");
+}
+
+static void test_xref_stream_document(TestRun& run)
+{
+    PdfDocument document;
+    document.data = to_bytes(build_xref_stream_pdf(false));
+    check(run, pdf_document_load(document), "xref stream: loads");
+    check(run, !document.repaired && document.last_xref_is_stream,
+          "xref stream: detected, not repaired");
+    check(run, document.pages.size() == 1, "xref stream: page found through object stream");
+
+    const PdfObject* catalog = pdf_document_get(document, 1);
+    check(run, pdf_is_name(pdf_dictionary_get(*catalog, "Type"), "Catalog"),
+          "xref stream: catalog from object stream");
+    check(run,
+          document.xref.size() == 7 && document.xref[3].type == PdfXrefType::COMPRESSED &&
+              document.xref[3].stream_number == 5 && document.xref[3].stream_index == 2,
+          "xref stream: compressed entry decoded");
+}
+
+static void test_broken_xref(TestRun& run)
+{
+    // Ten extra bytes after the header shift every object, so all xref offsets are wrong.
+    std::string pdf = build_classic_pdf();
+    pdf.insert(9, "          ");
+
+    PdfDocument document;
+    document.data = to_bytes(pdf);
+    log_info("the next warnings are expected (broken xref test)");
+    check(run, pdf_document_load(document), "broken xref: loads anyway");
+    check(run, document.repaired, "broken xref: marked repaired");
+    check(run, document.pages.size() == 1 && document.pages[0].rotate == 90,
+          "broken xref: page found");
+
+    PdfUpdate update;
+    pdf_update_init(document, update);
+    std::vector<uint8_t> out;
+    log_info("the next error is expected (no appending to a repaired file)");
+    check(run, !pdf_update_write(document, update, out), "broken xref: writer refuses");
+}
+
+static void test_hybrid_document(TestRun& run)
+{
+    PdfDocument document;
+    document.data = to_bytes(build_xref_stream_pdf(true));
+    check(run, pdf_document_load(document), "hybrid: loads");
+    check(run, !document.repaired && !document.last_xref_is_stream, "hybrid: table, not repaired");
+    check(run, document.xref.size() == 7 && document.xref[1].type == PdfXrefType::COMPRESSED,
+          "hybrid: /XRefStm entry replaces the table's free entry");
+    check(run, document.pages.size() == 1, "hybrid: page found through object stream");
+}
+
+// One wrong offset is fixed by scanning, without treating the whole file as damaged.
+static void test_stale_xref_entry(TestRun& run)
+{
+    std::string pdf = build_classic_pdf();
+    // Entry lines are 20 bytes; object 4's line comes after "xref", "0 5" and objects 0-3.
+    size_t table = pdf.find("xref\n0 ");
+    size_t entries = pdf.find('\n', pdf.find('\n', table) + 1) + 1;
+    pdf.replace(entries + 4 * 20, 10, "0000000001");
+
+    PdfDocument document;
+    document.data = to_bytes(pdf);
+    log_info("the next warning is expected (stale xref entry test)");
+    check(run, pdf_document_load(document), "stale entry: loads");
+    check(run, !document.repaired, "stale entry: not treated as damaged");
+    const PdfObject* content = pdf_document_get(document, 4);
+    check(run, content->type == PdfType::STREAM, "stale entry: object found by scanning");
+}
+
+// Appends a new object and changes the page, then reopens the result.
+static void test_update(TestRun& run, const std::string& pdf, bool expect_xref_stream,
+                        const char* name)
+{
+    char what[128];
+    PdfDocument document;
+    document.data = to_bytes(pdf);
+    if (!pdf_document_load(document) || document.pages.empty())
+    {
+        snprintf(what, sizeof(what), "%s: original loads", name);
+        check(run, false, what);
+        return;
+    }
+
+    PdfUpdate update;
+    pdf_update_init(document, update);
+
+    PdfObject note = pdf_make_dictionary();
+    pdf_dictionary_set(note, "Type", pdf_make_name("Annot"));
+    pdf_dictionary_set(note, "T", pdf_make_string("tester"));
+    int note_number = pdf_update_add(update, note);
+
+    PdfObject page = *pdf_document_get(document, document.pages[0].number);
+    PdfObject annotations = pdf_make_array();
+    annotations.items.push_back(pdf_make_reference(note_number, 0));
+    pdf_dictionary_set(page, "Annots", annotations);
+    pdf_update_replace(update, document.pages[0].number, document.pages[0].generation, page);
+
+    std::vector<uint8_t> out;
+    snprintf(what, sizeof(what), "%s: writes", name);
+    check(run, pdf_update_write(document, update, out), what);
+
+    snprintf(what, sizeof(what), "%s: original bytes unchanged", name);
+    check(run,
+          out.size() > document.data.size() &&
+              memcmp(out.data(), document.data.data(), document.data.size()) == 0,
+          what);
+
+    PdfDocument updated;
+    updated.data = out;
+    snprintf(what, sizeof(what), "%s: result loads", name);
+    check(run, pdf_document_load(updated) && !updated.repaired, what);
+
+    snprintf(what, sizeof(what), "%s: same kind of xref", name);
+    check(run, updated.last_xref_is_stream == expect_xref_stream, what);
+
+    if (updated.pages.empty())
+    {
+        return;
+    }
+    const PdfObject* new_page = pdf_document_get(updated, updated.pages[0].number);
+    const PdfObject* new_annotations = pdf_dictionary_get_resolved(updated, *new_page, "Annots");
+    const PdfObject* new_note =
+        new_annotations->type == PdfType::ARRAY && !new_annotations->items.empty()
+            ? pdf_resolve(updated, &new_annotations->items[0])
+            : nullptr;
+    snprintf(what, sizeof(what), "%s: new annotation reachable from the page", name);
+    check(run,
+          new_note != nullptr && new_note->type == PdfType::DICTIONARY &&
+              pdf_dictionary_get(*new_note, "T") != nullptr &&
+              pdf_dictionary_get(*new_note, "T")->text == "tester",
+          what);
+
+    snprintf(what, sizeof(what), "%s: old objects still readable", name);
+    check(run, pdf_is_name(pdf_dictionary_get(*pdf_document_get(updated, 1), "Type"), "Catalog"),
+          what);
+}
+
+// Catalog, page tree with an inherited MediaBox, one rotated page, a content stream.
+static std::string build_classic_pdf()
+{
+    TestPdf pdf;
+    pdf_begin(pdf);
+    pdf_add_object(pdf, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    pdf_add_object(pdf, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>");
+    pdf_add_object(pdf, 3,
+                   "<< /Type /Page /Parent 2 0 R /Rotate 90 /Contents 4 0 R /Resources << >> >>");
+    pdf_add_stream(pdf, 4, "", to_bytes("0 0 m 10 10 l S"));
+
+    size_t xref_offset = pdf.text.size();
+    char line[64];
+    snprintf(line, sizeof(line), "xref\n0 %zu\n", pdf.offsets.size());
+    pdf.text += line;
+    pdf.text += "0000000000 65535 f\r\n";
+    for (size_t number = 1; number < pdf.offsets.size(); number++)
+    {
+        snprintf(line, sizeof(line), "%010zu 00000 n\r\n", pdf.offsets[number]);
+        pdf.text += line;
+    }
+    snprintf(line, sizeof(line), "trailer\n<< /Size %zu /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
+             pdf.offsets.size(), xref_offset);
+    pdf.text += line;
+    return pdf.text;
+}
+
+// Objects 1-3 compressed in object stream 5, content stream 4, xref stream 6 with a PNG
+// predictor, like files from newer PDF writers.
+static std::string build_xref_stream_pdf(bool hybrid)
+{
+    const char* bodies[] = {
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>",
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << >> >>",
+    };
+    std::string header;
+    std::string objects;
+    char pair[32];
+    for (int i = 0; i < 3; i++)
+    {
+        snprintf(pair, sizeof(pair), "%d %zu ", i + 1, objects.size());
+        header += pair;
+        objects += bodies[i];
+        objects += "\n";
+    }
+    std::string object_stream = header + objects;
+    std::vector<uint8_t> compressed;
+    deflate_zlib((const uint8_t*)object_stream.data(), object_stream.size(), compressed);
+
+    TestPdf pdf;
+    pdf_begin(pdf);
+    pdf_add_stream(pdf, 4, "", to_bytes("0 0 m 10 10 l S"));
+    char dictionary[128];
+    snprintf(dictionary, sizeof(dictionary), "/Type /ObjStm /N 3 /First %zu /Filter /FlateDecode",
+             header.size());
+    pdf_add_stream(pdf, 5, dictionary, compressed);
+
+    // Xref rows: type (1 byte), offset or stream number (4), generation or index (2).
+    size_t xref_offset = pdf.text.size();
+    std::vector<uint8_t> rows;
+    constexpr int ROW_LEN = 7;
+    struct Row
+    {
+        uint64_t type;
+        uint64_t field2;
+        uint64_t field3;
+    };
+    Row table[7] = {
+        { 0, 0, 65535 },
+        { 2, 5, 0 },
+        { 2, 5, 1 },
+        { 2, 5, 2 },
+        { 1, pdf.offsets[4], 0 },
+        { 1, pdf.offsets[5], 0 },
+        { 1, xref_offset, 0 },
+    };
+    for (const Row& row : table)
+    {
+        put_big_endian(rows, row.type, 1);
+        put_big_endian(rows, row.field2, 4);
+        put_big_endian(rows, row.field3, 2);
+    }
+
+    // PNG Up predictor: each row is prefixed with filter type 2 and stored as the difference
+    // from the row above.
+    std::vector<uint8_t> predicted;
+    std::vector<uint8_t> previous(ROW_LEN, 0);
+    for (size_t start = 0; start < rows.size(); start += ROW_LEN)
+    {
+        predicted.push_back(2);
+        for (int i = 0; i < ROW_LEN; i++)
+        {
+            predicted.push_back((uint8_t)(rows[start + (size_t)i] - previous[(size_t)i]));
+            previous[(size_t)i] = rows[start + (size_t)i];
+        }
+    }
+    deflate_zlib(predicted.data(), predicted.size(), compressed);
+
+    pdf_add_stream(pdf, 6,
+                   "/Type /XRef /Size 7 /W [1 4 2] /Root 1 0 R /Filter /FlateDecode "
+                   "/DecodeParms << /Predictor 12 /Columns 7 >>",
+                   compressed);
+
+    if (hybrid)
+    {
+        // §7.5.8.4: a classic table for older readers, listing the compressed objects as free,
+        // and /XRefStm pointing at the stream that holds their real entries.
+        size_t table_offset = pdf.text.size();
+        char line[128];
+        pdf.text += "xref\n0 7\n0000000000 65535 f\r\n";
+        for (int number = 1; number <= 3; number++)
+        {
+            pdf.text += "0000000000 00000 f\r\n";
+        }
+        for (int number = 4; number <= 6; number++)
+        {
+            snprintf(line, sizeof(line), "%010zu 00000 n\r\n", pdf.offsets[(size_t)number]);
+            pdf.text += line;
+        }
+        snprintf(line, sizeof(line),
+                 "trailer\n<< /Size 7 /Root 1 0 R /XRefStm %zu >>\nstartxref\n%zu\n%%%%EOF\n",
+                 xref_offset, table_offset);
+        pdf.text += line;
+        return pdf.text;
+    }
+
+    char tail[64];
+    snprintf(tail, sizeof(tail), "startxref\n%zu\n%%%%EOF\n", xref_offset);
+    pdf.text += tail;
+    return pdf.text;
+}
+
+static void pdf_begin(TestPdf& pdf)
+{
+    // The second line of high bytes marks the file as binary, as writers usually do.
+    pdf.text = "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
+    pdf.offsets.assign(1, 0);
+}
+
+static void pdf_add_object(TestPdf& pdf, int number, const std::string& body)
+{
+    if (pdf.offsets.size() <= (size_t)number)
+    {
+        pdf.offsets.resize((size_t)number + 1, 0);
+    }
+    pdf.offsets[(size_t)number] = pdf.text.size();
+
+    char header[32];
+    snprintf(header, sizeof(header), "%d 0 obj\n", number);
+    pdf.text += header;
+    pdf.text += body;
+    pdf.text += "\nendobj\n";
+}
+
+static void pdf_add_stream(TestPdf& pdf, int number, const std::string& dictionary,
+                           const std::vector<uint8_t>& data)
+{
+    char length[32];
+    snprintf(length, sizeof(length), "/Length %zu", data.size());
+    std::string body = "<< " + dictionary + " " + length + " >>\nstream\n";
+    body.append(data.begin(), data.end());
+    body += "\nendstream";
+    pdf_add_object(pdf, number, body);
+}
+
+static void put_big_endian(std::vector<uint8_t>& out, uint64_t value, int width)
+{
+    for (int b = width - 1; b >= 0; b--)
+    {
+        out.push_back((uint8_t)(value >> (8 * b)));
+    }
+}

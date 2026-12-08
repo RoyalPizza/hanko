@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+
 // All program output goes through here. Log messages go to stderr; command results that
 // scripts read go to stdout through log_output. Every function appends a newline.
 
@@ -17,3 +20,6 @@ void log_error(const char* format, ...);
 
 // Command result to stdout, no prefix.
 void log_output(const char* format, ...);
+
+// Raw bytes to stdout, unchanged (no newline translation). Returns false if writing fails.
+bool log_output_bytes(const uint8_t* data, size_t len);

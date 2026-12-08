@@ -2,7 +2,7 @@
 
 Binding rules for agents working in this repo.
 
-A personal Windows PDF editor for placing stamps (initials, signature, date) on PDFs. Stamps are
+**Bun**: a personal Windows PDF editor for placing stamps (initials, signature, date) on PDFs. Stamps are
 standard PDF annotations that any viewer shows. It is not modelled on any particular other app.
 
 **Read `docs/handoff.md` first** (state at the end of the last session, next step), then
@@ -42,12 +42,15 @@ third-party/    imgui/ only
 docs/           design.md, TASKS.md, handoff.md, findings (kebab-case.md)
 samples/        real PDFs for testing. Read-only: stamp copies, never the originals
 build.bat
+.clang-format   the standard's formatting rules
 CLAUDE.md
 ```
 
 ## Building
 - `build.bat` for a debug build, `build.bat release` for an optimized one.
 - C++20, `/W4 /WX`, plus `/we4062` so a `switch` on an enum must handle every member.
+- After editing, run `clang-format -i` on the changed files in `src/`.
+- `bin\pdf.exe test` runs the built-in tests. Run it after every change; it must pass.
 
 ## PDF rules
 - **Never rewrite an input PDF.** Saving is an incremental update appended to the original bytes.

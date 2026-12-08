@@ -19,32 +19,32 @@ next. Milestones are described in `design.md`.
 ## Milestone 1: PDF read and write
 
 ### Read
-- [ ] `pdf_lexer`: tokens (numbers, strings literal and hex, names with `#xx`, keywords,
+- [x] `pdf_lexer`: tokens (numbers, strings literal and hex, names with `#xx`, keywords,
       delimiters, comments). ISO 32000-1 §7.2
-- [ ] `pdf_object`: object model (null, bool, int, real, string, name, array, dict, stream,
+- [x] `pdf_object`: object model (null, bool, int, real, string, name, array, dict, stream,
       reference). §7.3
-- [ ] `pdf_parser`: parse objects and `n g obj ... endobj` from tokens
-- [ ] Xref: `startxref`, classic xref table, trailer, `/Prev` chain. §7.5.4–7.5.6
-- [ ] `pdf_document`: open, object lookup by number with cache, catalog
-- [ ] Page tree: walk `/Pages`/`/Kids`, inherited attributes (`/MediaBox`, `/Rotate`,
+- [x] `pdf_parser`: parse objects and `n g obj ... endobj` from tokens
+- [x] Xref: `startxref`, classic xref table, trailer, `/Prev` chain. §7.5.4–7.5.6
+- [x] `pdf_document`: open, object lookup by number with cache, catalog
+- [x] Page tree: walk `/Pages`/`/Kids`, inherited attributes (`/MediaBox`, `/Rotate`,
       `/Resources`). §7.7.3
-- [ ] `info` command, real: version, page count, page sizes and rotation
-- [ ] `inflate`: zlib + Deflate decoder (stored, fixed, dynamic Huffman blocks, Adler-32).
+- [x] `info` command, real: version, page count, page sizes and rotation
+- [x] `inflate`: zlib + Deflate decoder (stored, fixed, dynamic Huffman blocks, Adler-32).
       RFC 1950/1951. Tests against known zlib data
-- [ ] `pdf_filter`: `FlateDecode` with PNG/TIFF predictors. §7.4
-- [ ] `dump` command: one object, all objects, a page's annotations, a decoded stream
-- [ ] Done check (read): `dump` of the sample matches what the Python findings script showed
+- [x] `pdf_filter`: `FlateDecode` with PNG/TIFF predictors. §7.4
+- [x] `dump` command: one object, all objects, a page's annotations, a decoded stream
+- [x] Done check (read): `dump` of the sample matches what the Python findings script showed
       (`docs/sample-findings.md`)
-- [ ] Xref streams and object streams (`/Type /XRef`, `/Type /ObjStm`). §7.5.7–7.5.8. Needed
+- [x] Xref streams and object streams (`/Type /XRef`, `/Type /ObjStm`). §7.5.7–7.5.8. Needed
       for files saved by newer writers; make a test file if no sample has them
-- [ ] Broken-xref recovery: rebuild the object table by scanning for `obj` when xref is wrong
+- [x] Broken-xref recovery: rebuild the object table by scanning for `obj` when xref is wrong
 
 ### Write
-- [ ] `pdf_serialize`: write any object back as PDF syntax
-- [ ] `deflate`: compressor (fixed Huffman is enough to start)
-- [ ] `pdf_writer`: incremental update. Copy original bytes, append new/changed objects, new xref
+- [x] `pdf_serialize`: write any object back as PDF syntax
+- [x] `deflate`: compressor (fixed Huffman is enough to start)
+- [x] `pdf_writer`: incremental update. Copy original bytes, append new/changed objects, new xref
       section (or xref stream if the original uses one), trailer with `/Prev`. §7.5.6
-- [ ] `annotate` test command: append a simple square annotation with author and dates to a
+- [x] `annotate` test command: append a simple square annotation with author and dates to a
       copy of a file
 - [ ] Done check (write): the annotated copy opens in Foxit, the annotation shows with its author
       and date, the page is unchanged, and the original bytes are a prefix of the new file
@@ -92,6 +92,13 @@ Each designed in `design.md` before it is built.
 - [ ] Markup list: subject, page, author, dates
 - [ ] Settings: author name, templates folder
 
+## Final milestone: Move to the bun repo
+
+- [ ] Owner creates the GitHub repo `bun` and clones it to `D:\royal-git\bun`
+- [ ] Move the project there, keeping git history
+- [ ] Rename the executable to `bun.exe` (build.bat, usage text, docs)
+- [ ] Update paths in CLAUDE.md and docs; build and `test` pass in the new location
+
 ## Notes
 
 Things learned while doing the tasks above.
@@ -102,3 +109,23 @@ Things learned while doing the tasks above.
   `Set-Location` runs in the wrong folder.
 - M0: Static CRT (`/MT`, `/MTd`) so `pdf.exe` runs without the VC++ redistributable.
 - M0: `wmain` + UTF-8 conversion: non-ASCII paths work (tested with `tëst ü\prüfung.pdf`).
+
+- M1: Test command `pdf test`: 75 checks (zlib vectors for all three block types, deflate round
+  trips, lexer, parser, serializer, PNG predictor, in-memory PDFs with an xref table, with an xref
+  stream + object stream, with a broken xref, and incremental updates of both kinds).
+- M1: Every stream in the sample (117) decodes byte-identical to Python's zlib.
+- M1: The sample uses a classic xref table, no object streams. Xref/object stream support is only
+  tested on the in-memory test files.
+- M1: Writer refuses files whose xref had to be rebuilt (their `/Prev` chain is broken) and
+  encrypted files. Revisit if a real file needs it.
+- M1: Python on Windows prints `\r\n`; strip `\r` when comparing its output in bash.
+- M1: `.clang-format` added (standard's formatting); run `clang-format -i` on `src/` after edits.
+- M1 review fixes: hybrid files (table free entries replaced by /XRefStm), unique temp file for
+  saving (GetTempFileNameW, deleted on failure), allocation caps (object numbers <= file size,
+  predictor rows <= data, cache is a map), a few bad xref offsets are fixed by scanning instead
+  of a full rebuild, `annotate` always gives the page its own inline /Annots (indirect arrays may
+  be shared between pages) and refuses if /Annots can't be read, reals keep 15 significant
+  digits, `info` prints the version even when opening fails, `dump ... stream` checks writes.
+- M1 review: identifiers renamed to the standard's no-abbreviation rule (number, generation,
+  object, document, dictionary, reference, parameters, annotation, position, arguments).
+- M1: Foxit visual check of `annotate` output still waiting for the owner.
