@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Embedded in pdf.exe and pdf-gui.exe by app.rc. Windows reads it when the program starts. -->
+<!-- Embedded in hanko-cli.exe and hanko.exe by app.rc. Windows reads it when the program starts. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <!-- Identifies the program to Windows. This version is not the app's version. -->
   <assemblyIdentity type="win32" name="RoyalPizza.Hanko" version="1.0.0.0" processorArchitecture="amd64" />

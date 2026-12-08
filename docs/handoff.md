@@ -7,7 +7,7 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- Milestones 0-6 done and committed; each reviewed (code-review skill) and fixed before commit.
+- All milestones (0-6 and the move) done and committed; each reviewed (code-review skill) and fixed before commit.
 - M4 (editor core): markups as their own clickable layer, select/move/delete, read-only toggle
   for existing markups (off by default), context menu, wheel zoom + middle pan, tabs with a `*`
   for unsaved changes, Save / Save As (one incremental update), properties window, idle sleep.
@@ -18,9 +18,8 @@ Last updated: 2026-12-08.
 - M6 (Windows integration): red seal icon (assets/hanko.ico) on both exes, the window and the
   taskbar; version info (src/version.hpp, 0.6.0); manifest (asInvoker, Win10/11, PerMonitorV2,
   long paths, common controls); the icon font is embedded in the viewer; Help > About.
-- Next: the final milestone, moving to the `hanko` repo. Needs the owner to create the GitHub
-  repo and clone it to D:
-oyal-git\hanko first.
+- Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner); the open
+  owner checks below.
 - Open owner checks: Foxit check of `annotate` (M1) and `render` (M2) output; try the viewer.
 - dev-standards cpp.md has an uncommitted edit (simple #define constants allowed) for the owner
   to review and commit.
@@ -33,8 +32,8 @@ oyal-git\hanko first.
 .clang-format       the standard's formatting; run clang-format -i after edits
 build.bat           debug / "release" build, finds MSVC via vswhere
 compile_flags.txt   clangd flags, keep in step with build.bat
-src/cli/            pdf.exe: main (dispatch), commands (info dump annotate render test), tests
-src/gui/            pdf-gui.exe: gui_main (window, tabs, menus, toolbar, dialogs), editor (markup
+src/cli/            hanko-cli.exe: main (dispatch), commands (info dump annotate render test), tests
+src/gui/            hanko.exe: gui_main (window, tabs, menus, toolbar, dialogs), editor (markup
                     layer, selection, tools on the page, save), tools (toolbar tools, stamps panel,
                     settings), viewer (layout, zoom, pan), texture
 src/stamp/          stamp (stamps as groups of markups, stamps.ini), markup (fit, draw, read back,
@@ -69,16 +68,17 @@ docs/sample-findings.md   what the sample PDF contains and how its markups are s
 samples/            one sample PDF (ignored by git, work document)
 ```
 
-Git repo on `main`, no remote.
+Git repo on `main`, remote `origin` (GitHub). Clone with `--recursive` (ImGui submodule).
+`samples/` is not in git: copy the sample PDFs in by hand.
 
 ## How to check things
 
 - `.\build.bat` (debug) or `.\build.bat release`, by full path from PowerShell.
-- `bin\pdf.exe test`: 144 checks, must all pass.
-- `bin\pdf-gui.exe <file> [--zoom percent] [--page n] --screenshot out.bmp`: viewer check.
-- `bin\pdf.exe render <file> <page> <out.bmp> [dpi]`; view BMPs by converting to PNG.
-- `bin\pdf.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.
-- `bin\pdf.exe annotate <in> <out> [page]`: never on an original; refuses `out == in`.
+- `bin\hanko-cli.exe test`: 144 checks, must all pass.
+- `bin\hanko.exe <file> [--zoom percent] [--page n] --screenshot out.bmp`: viewer check.
+- `bin\hanko-cli.exe render <file> <page> <out.bmp> [dpi]`; view BMPs by converting to PNG.
+- `bin\hanko-cli.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.
+- `bin\hanko-cli.exe annotate <in> <out> [page]`: never on an original; refuses `out == in`.
 
 ## Decisions made
 
@@ -93,13 +93,15 @@ Git repo on `main`, no remote.
 - Only the filters the samples need (Flate). Encrypted files are refused with a clear error.
 - Writer refuses files whose xref was rebuilt (damaged) for now.
 - Reference viewer for checking renders and edits: Foxit PDF Reader (installed).
-- The app is called **Hanko** (owner, 2026-12-08). Executables stay `pdf.exe` / `pdf-gui.exe`
-  until the final milestone, when the project moves to a new GitHub repo `hanko` cloned at
-  `D:\royal-git\hanko` and the exe becomes `hanko.exe`.
+- The app is called **Hanko** (owner, 2026-12-08). The project moved to its GitHub repo
+  (github.com/RoyalPizza/hanko, public) at `D:
+oyal-git\hanko`, with its history. Executables:
+  `hanko.exe` (viewer) and `hanko-cli.exe` (command line). The old `D:\local-git\pdf` is no
+  longer used.
 - Dear ImGui is a git submodule (owner's choice), not a vendored copy.
 - Toolbar icons: Font Awesome 6.7.2 Free Solid font in third-party/fontawesome (owner, 2026-12-08),
-  merged into the UI font; codepoints in src/gui/icons.hpp. Embedded in pdf-gui.exe (gui.rc).
-- Project stays at `D:\local-git\pdf`. Standards at `D:\royal-git\dev-standards`.
+  merged into the UI font; codepoints in src/gui/icons.hpp. Embedded in hanko.exe (gui.rc).
+- Project at `D:\royal-git\hanko`. Standards at `D:\royal-git\dev-standards`.
 - Git: no Claude co-author line in commits. Commit only when asked.
 
 ## Environment

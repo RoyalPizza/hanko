@@ -130,8 +130,8 @@ font file (`C:\Windows\Fonts\arial.ttf` etc.) through our own TrueType parser.
 
 ### Testing
 
-- Command-line mode next to the GUI: `pdf.exe dump file.pdf`, `pdf.exe render file.pdf page
-  out.bmp`, `pdf.exe stamp ...`. Agents test through it, not the GUI.
+- Command-line mode next to the GUI: `hanko-cli.exe dump file.pdf`, `hanko-cli.exe render file.pdf page
+  out.bmp`, `hanko-cli.exe stamp ...`. Agents test through it, not the GUI.
 - Decoders get plain `assert` tests against known inputs.
 - Rendering is checked by eye against the same page in a normal PDF viewer.
 
@@ -146,7 +146,7 @@ A command-line program to drive the PDF code during development and testing, bef
 - `build.bat`, `src/` layout, logging module, `main` that dispatches on a command name.
 - Commands are added as the PDF code grows: `info` (version, page count, sizes), `dump` (objects,
   annotations), `render` (page to BMP), later `stamp` etc.
-- Done when: `pdf.exe info samples\<file>.pdf` prints the page count.
+- Done when: `hanko-cli.exe info samples\<file>.pdf` prints the page count.
 
 ### Milestone 1: PDF read and write
 

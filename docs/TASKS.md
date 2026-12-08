@@ -6,7 +6,7 @@ next. Milestones are described in `design.md`.
 ## Milestone 0: CLI
 
 - [x] `build.bat`: debug and `release` builds, finds MSVC via vswhere if `cl` isn't on PATH,
-      `/std:c++20 /W4 /WX /we4062`, output `bin\pdf.exe`, objects in `obj\`
+      `/std:c++20 /W4 /WX /we4062`, output `bin\hanko-cli.exe`, objects in `obj\`
 - [x] `.gitattributes`: LF everywhere, CRLF for `.bat`
 - [x] `compile_flags.txt` for clangd, in step with `build.bat`
 - [x] `log` module: `log_info`, `log_warning`, `log_error` to stderr, `log_output` to stdout
@@ -14,7 +14,7 @@ next. Milestones are described in `design.md`.
       exit code on error
 - [x] `file` module: read a whole file into a `std::vector<uint8_t>` (`_wfopen`, UTF-8 path)
 - [x] `info` command, stub: reads the file, checks the `%PDF-` header, prints the version
-- [x] Done check: `bin\pdf.exe info samples\<sample>.pdf` prints `PDF 1.7`
+- [x] Done check: `bin\hanko-cli.exe info samples\<sample>.pdf` prints `PDF 1.7`
 
 ## Milestone 1: PDF read and write
 
@@ -120,10 +120,10 @@ next. Milestones are described in `design.md`.
 
 ## Final milestone: Move to the hanko repo
 
-- [ ] Owner creates the GitHub repo `hanko` and clones it to `D:\royal-git\hanko`
-- [ ] Move the project there, keeping git history
-- [ ] Rename the executable to `hanko.exe` (build.bat, usage text, docs)
-- [ ] Update paths in CLAUDE.md and docs; build and `test` pass in the new location
+- [x] Owner creates the GitHub repo `hanko` and clones it to `D:\royal-git\hanko`
+- [x] Move the project there, keeping git history
+- [x] Rename the executable to `hanko.exe` (build.bat, usage text, docs)
+- [x] Update paths in CLAUDE.md and docs; build and `test` pass in the new location
 
 ## Notes
 
@@ -133,7 +133,7 @@ Things learned while doing the tasks above.
   itself needs vswhere on PATH (else it prints "'vswhere.exe' is not recognized").
 - M0: Run `build.bat` by full path or `.\build.bat` from PowerShell; `cmd /c build.bat` after
   `Set-Location` runs in the wrong folder.
-- M0: Static CRT (`/MT`, `/MTd`) so `pdf.exe` runs without the VC++ redistributable.
+- M0: Static CRT (`/MT`, `/MTd`) so `hanko-cli.exe` runs without the VC++ redistributable.
 - M0: `wmain` + UTF-8 conversion: non-ASCII paths work (tested with `tëst ü\prüfung.pdf`).
 
 - M1: Test command `pdf test`: 75 checks (zlib vectors for all three block types, deflate round
@@ -173,7 +173,7 @@ Things learned while doing the tasks above.
   odd dash arrays repeat (`[3]` = 3 on 3 off), Type 3 fonts skipped with FontMatrix widths, no
   Mac-cmap guessing for substitute fonts, `render` timing with C `clock()` (no Windows timing
   APIs outside the allowed uses).
-- M3: Two executables: `pdf.exe` (CLI) and `pdf-gui.exe` (viewer, /SUBSYSTEM:WINDOWS). Shared code
+- M3: Two executables: `hanko-cli.exe` (CLI) and `hanko.exe` (viewer, /SUBSYSTEM:WINDOWS). Shared code
   compiles once; ImGui compiles at /W0 with /external:I.
 - M3: GUI test hook: `--screenshot out.bmp` (with `--zoom`, `--page`) saves the back buffer and
   exits; checked at fit width, 40%, 500% (partial rendering), and a 3-page file with a rotated
@@ -228,3 +228,6 @@ Things learned while doing the tasks above.
   folder and Windows folder grow their buffers, the file dialogs use 32768, and the save's
   temporary file is made with CreateFileW(CREATE_NEW) instead of GetTempFileNameW.
 - M6: `small` is a Windows macro (rpcndr.h), like `far`; don't use it as a name.
+- Move: the GitHub repo had a README commit; the old history was merged in with
+  --allow-unrelated-histories, so every commit is kept. The viewer is `hanko.exe` and the command
+  line `hanko-cli.exe` (like the invoice app's pair); the viewer logs to `bin\hanko.log`.

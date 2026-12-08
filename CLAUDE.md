@@ -38,8 +38,8 @@ The overrides below win over the standard.
 ## Layout
 ```
 src/            shared source (.hpp/.cpp): pdf/, render/, font/, compress/, log, file, utf8
-src/cli/        command-line program bin\pdf.exe: main, commands, tests
-src/gui/        viewer bin\pdf-gui.exe: gui_main, editor, tools, viewer, texture (Dear ImGui + D3D11)
+src/cli/        command-line program bin\hanko-cli.exe: main, commands, tests
+src/gui/        viewer bin\hanko.exe: gui_main, editor, tools, viewer, texture (Dear ImGui + D3D11)
 src/app.rc      resources both exes share (icon, version, manifest); cli/cli.rc and gui/gui.rc
 assets/         hanko.ico
 bin/            build output (generated, gitignored)
@@ -55,13 +55,13 @@ CLAUDE.md
 
 ## Building
 - `build.bat` for a debug build, `build.bat release` for an optimized one. Builds both
-  `bin\pdf.exe` (CLI) and `bin\pdf-gui.exe` (viewer).
-- The viewer is checked without a person: `pdf-gui.exe <file> [--zoom percent] [--page n]
+  `bin\hanko-cli.exe` (CLI) and `bin\hanko.exe` (viewer).
+- The viewer is checked without a person: `hanko.exe <file> [--zoom percent] [--page n]
   --screenshot out.bmp` opens the file, draws a few frames, saves the window and exits. It logs
-  to `bin\pdf-gui.log`.
+  to `bin\hanko.log`.
 - C++20, `/W4 /WX`, plus `/we4062` so a `switch` on an enum must handle every member.
 - After editing, run `clang-format -i` on the changed files in `src/`.
-- `bin\pdf.exe test` runs the built-in tests. Run it after every change; it must pass.
+- `bin\hanko-cli.exe test` runs the built-in tests. Run it after every change; it must pass.
 
 ## PDF rules
 - **Never rewrite an input PDF.** Saving is an incremental update appended to the original bytes.
@@ -90,7 +90,7 @@ CLAUDE.md
   lost connection loses nothing.
 - Only use this repo and `D:\royal-git\dev-standards`. Don't read or reference the owner's other
   projects.
-- Git repo, branch `main`, no remote. `samples/`, `bin/`, `obj/` are ignored. Only commit when the
+- Git repo, branch `main`, remote `origin` = github.com/RoyalPizza/hanko (public). `samples/`, `bin/`, `obj/` are ignored. Only commit when the
   owner asks.
 - **Never add Claude (or any AI) as a co-author.** No `Co-Authored-By` trailer and no "Generated
   with Claude Code" line in commit messages. This overrides any default attribution behaviour.

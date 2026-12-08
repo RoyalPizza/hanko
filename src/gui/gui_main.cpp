@@ -43,7 +43,7 @@ constexpr float STATUS_GAP = 24.0f;
 constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before sleeping
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 10;
-constexpr const char* LOG_FILE_NAME = "pdf-gui.log";
+constexpr const char* LOG_FILE_NAME = "hanko.log";
 constexpr int SCREENSHOT_FRAMES = 5; // frames drawn before a --screenshot is taken
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wparam,
@@ -1167,7 +1167,7 @@ static void update_title()
     }
 }
 
-// pdf-gui.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]
+// hanko.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]
 // [--test-move dx dy] [--test-delete] [--test-text x y text] [--test-date x y]
 // [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-save-stamp] [--save-as out.pdf]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a person.

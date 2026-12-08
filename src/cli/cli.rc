@@ -1,6 +1,6 @@
-// Resources for pdf.exe: the shared icon, version info and manifest.
+// Resources for hanko-cli.exe: the shared icon, version info and manifest.
 
 #define APP_DESCRIPTION "Hanko command line"
-#define APP_FILE_NAME "pdf.exe"
+#define APP_FILE_NAME "hanko-cli.exe"
 
 #include "app.rc"

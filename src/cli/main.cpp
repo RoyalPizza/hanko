@@ -135,7 +135,7 @@ static int run_command(Command command, const std::vector<std::string>& argument
 static void print_usage()
 {
     log_info(APP_NAME_TEXT " " VERSION_TEXT " command line");
-    log_info("usage: pdf <command> [arguments]");
+    log_info("usage: hanko-cli <command> [arguments]");
     for (const CommandInfo& info : COMMANDS)
     {
         log_info("  %s", info.usage);

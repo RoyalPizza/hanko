@@ -52,7 +52,7 @@ int command_info(const std::vector<std::string>& arguments)
 {
     if (arguments.size() != 1)
     {
-        log_error("usage: pdf info <file.pdf>");
+        log_error("usage: hanko-cli info <file.pdf>");
         return EXIT_FAILED;
     }
 
@@ -90,7 +90,7 @@ int command_dump(const std::vector<std::string>& arguments)
 {
     if (arguments.empty() || arguments.size() > 3)
     {
-        log_error("usage: pdf dump <file.pdf> [trailer | <num> [stream] | annots <page>]");
+        log_error("usage: hanko-cli dump <file.pdf> [trailer | <num> [stream] | annots <page>]");
         return EXIT_FAILED;
     }
 
@@ -144,7 +144,7 @@ int command_annotate(const std::vector<std::string>& arguments)
 {
     if (arguments.size() != 2 && arguments.size() != 3)
     {
-        log_error("usage: pdf annotate <in.pdf> <out.pdf> [page]");
+        log_error("usage: hanko-cli annotate <in.pdf> <out.pdf> [page]");
         return EXIT_FAILED;
     }
 
@@ -210,7 +210,7 @@ int command_render(const std::vector<std::string>& arguments)
     }
     if (positional.size() != 3 && positional.size() != 4)
     {
-        log_error("usage: pdf render <file.pdf> <page> <out.bmp> [dpi] [--no-annotations]");
+        log_error("usage: hanko-cli render <file.pdf> <page> <out.bmp> [dpi] [--no-annotations]");
         return EXIT_FAILED;
     }
 
@@ -265,7 +265,8 @@ int command_stamp(const std::vector<std::string>& arguments)
 {
     if (arguments.size() != 6 && arguments.size() != 7)
     {
-        log_error("usage: pdf stamp <in.pdf> <out.pdf> <page> <x> <y> <stamp> | text \"...\"");
+        log_error(
+            "usage: hanko-cli stamp <in.pdf> <out.pdf> <page> <x> <y> <stamp> | text \"...\"");
         return EXIT_FAILED;
     }
 
@@ -363,7 +364,7 @@ int command_test(const std::vector<std::string>& arguments)
 {
     if (!arguments.empty())
     {
-        log_error("usage: pdf test");
+        log_error("usage: hanko-cli test");
         return EXIT_FAILED;
     }
 
@@ -580,7 +581,7 @@ static bool add_test_annotation(PdfDocument& document, const PdfPage& page,
     pdf_dictionary_set(annotation, "T", pdf_make_string("pdf test"));
     pdf_dictionary_set(annotation, "Subj", pdf_make_string("Test"));
     pdf_dictionary_set(annotation, "Contents",
-                       pdf_make_string("Test annotation from pdf.exe annotate"));
+                       pdf_make_string("Test annotation from hanko-cli.exe annotate"));
     pdf_dictionary_set(annotation, "CreationDate", pdf_make_string(date));
     pdf_dictionary_set(annotation, "M", pdf_make_string(date));
     pdf_dictionary_set(annotation, "NM", pdf_make_string(name));

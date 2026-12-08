@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 
-rem Builds bin\pdf.exe (command line) and bin\pdf-gui.exe (viewer).
+rem Builds bin\hanko-cli.exe (command line) and bin\hanko.exe (viewer).
 rem "build.bat" for debug, "build.bat release" for optimized.
 
 cd /d "%~dp0"
@@ -87,9 +87,9 @@ rem Vendored code: warnings off, never fails the build on them.
 cl /c %COMMON% %MODE% /W0 /Ithird-party\imgui %IMGUI%
 if errorlevel 1 exit /b 1
 
-link %LINK_FLAGS% /SUBSYSTEM:CONSOLE /MANIFEST:NO /OUT:bin\pdf.exe %SHARED_OBJ% %CLI_OBJ% obj\cli.res
+link %LINK_FLAGS% /SUBSYSTEM:CONSOLE /MANIFEST:NO /OUT:bin\hanko-cli.exe %SHARED_OBJ% %CLI_OBJ% obj\cli.res
 if errorlevel 1 exit /b 1
-link %LINK_FLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:bin\pdf-gui.exe %SHARED_OBJ% %GUI_OBJ% %IMGUI_OBJ% obj\gui.res user32.lib gdi32.lib d3d11.lib dxgi.lib d3dcompiler.lib comdlg32.lib shell32.lib dwmapi.lib
+link %LINK_FLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:bin\hanko.exe %SHARED_OBJ% %GUI_OBJ% %IMGUI_OBJ% obj\gui.res user32.lib gdi32.lib d3d11.lib dxgi.lib d3dcompiler.lib comdlg32.lib shell32.lib dwmapi.lib
 if errorlevel 1 exit /b 1
 exit /b 0
 
