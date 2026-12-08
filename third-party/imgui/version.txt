@@ -1,2 +1,0 @@
-Dear ImGui v1.93.1 (commit 1ddd7ee13d12cf2663ca175141e38398fab39711), https://github.com/ocornut/imgui
-Core files, LICENSE.txt, and the Win32 + DirectX 11 backends only. Never edited here.
