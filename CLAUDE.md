@@ -2,7 +2,7 @@
 
 Binding rules for agents working in this repo.
 
-**Bun**: a personal Windows PDF editor for placing stamps (initials, signature, date) on PDFs. Stamps are
+**Hanko**: a personal Windows PDF editor for placing stamps (initials, signature, date) on PDFs. Stamps are
 standard PDF annotations that any viewer shows. It is not modelled on any particular other app.
 
 **Read `docs/handoff.md` first** (state at the end of the last session, next step), then
@@ -25,8 +25,8 @@ The overrides below win over the standard.
   every decoder (zlib, fonts, JPEG, ...). No PDF, compression, font, or image libraries, and no
   copying code from them. Reading published specs (ISO 32000, RFC 1950/1951, the TrueType and CFF
   specs, ITU T.81 for JPEG) is how we learn formats.
-- **UI: Dear ImGui** with its Win32 + Direct3D 11 backends, vendored as source in
-  `third-party/imgui/`.
+- **UI: Dear ImGui** with its Win32 + Direct3D 11 backends, as a git submodule in
+  `third-party/imgui/` (owner's choice over a vendored copy). Never edit it.
 - Windows SDK only for the window, input, D3D11, and file access. Not for drawing PDF content
   (no GDI, Direct2D, DirectWrite) or decoding images (no WIC): the renderer is our own software
   rasterizer.
@@ -40,7 +40,7 @@ src/cli/        command-line program bin\pdf.exe: main, commands, tests
 src/gui/        viewer bin\pdf-gui.exe: gui_main, viewer, texture (Dear ImGui + D3D11)
 bin/            build output (generated, gitignored)
 obj/            .obj files (generated, gitignored)
-third-party/    imgui/ only (v1.93.1 core + Win32/DX11 backends, see version.txt)
+third-party/    imgui/ only: git submodule pinned to v1.93.1 (clone with --recursive)
 docs/           design.md, TASKS.md, handoff.md, findings (kebab-case.md)
 samples/        real PDFs for testing. Read-only: stamp copies, never the originals
 build.bat

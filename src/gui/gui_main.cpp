@@ -1,3 +1,4 @@
+#include "file.hpp"
 #include "gui/viewer.hpp"
 #include "log.hpp"
 #include "render/bitmap.hpp"
@@ -69,13 +70,12 @@ static void handle_shortcuts();
 static void open_file(const std::string& path);
 static void open_file_dialog();
 static void update_title();
-static std::string executable_folder();
 static void read_command_line();
 static void save_screenshot();
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 {
-    log_open_file(executable_folder() + LOG_FILE_NAME);
+    log_open_file(file_executable_folder() + LOG_FILE_NAME);
     ImGui_ImplWin32_EnableDpiAwareness();
     float dpi_scale = ImGui_ImplWin32_GetDpiScaleForMonitor(
         MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY));
@@ -617,19 +617,6 @@ static void update_title()
     {
         SetWindowTextW(gui.hwnd, wide.data());
     }
-}
-
-static std::string executable_folder()
-{
-    wchar_t path[MAX_PATH];
-    DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::string folder;
-    if (len == 0 || len >= MAX_PATH || !utf8_from_wide(path, folder))
-    {
-        return "";
-    }
-    size_t slash = folder.find_last_of("\\/");
-    return slash == std::string::npos ? "" : folder.substr(0, slash + 1);
 }
 
 // pdf-gui.exe [file.pdf] [--zoom percent] [--page number] [--screenshot out.bmp]

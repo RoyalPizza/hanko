@@ -4,7 +4,7 @@ Status: draft, 2026-12-08.
 
 ## Goal
 
-**Bun**: a personal Windows PDF editor for stamping PDFs: open a PDF, place stamps (initials, signature,
+**Hanko**: a personal Windows PDF editor for stamping PDFs: open a PDF, place stamps (initials, signature,
 date, custom text), and save. The stamped file is then uploaded (e.g. to M-Files) and reviewed in
 whatever PDF viewer the reviewer uses.
 
@@ -77,7 +77,7 @@ Follows `cpp/cpp.md` from dev-standards. Project-specific choices are in CLAUDE.
 
 - **No third-party code except Dear ImGui.** Our own PDF parser, writer, and renderer, and every
   decoder they need (compression, fonts, images), written from the published specs.
-- **Dear ImGui** (vendored source, `third-party/imgui/`) with its Win32 + Direct3D 11 backends. The
+- **Dear ImGui** (git submodule, `third-party/imgui/`) with its Win32 + Direct3D 11 backends. The
   main loop is explicit: poll messages, build the ImGui frame, render. Our renderer produces an
   RGBA bitmap per page, uploaded as a D3D11 texture and drawn with `ImGui::Image`. Stamps being
   placed are drawn over it with the ImGui draw list.
@@ -180,14 +180,69 @@ Dear ImGui window for opening and viewing. Very simple, no editing.
 
 ### Milestone 4+: Features
 
-One major feature at a time, each its own milestone: stamps (text, date, initials/signature
-ink), markup list, and whatever comes next. Each feature is designed in this doc before it is
-built.
+One major feature at a time, each its own milestone, designed here before it is built.
 
-### Milestone 4: Stamps
+### Milestone 4: Editor core
 
-What the sample showed (`sample-findings.md`): dates and values are text markups (FreeText),
-initials and signatures are pen strokes (Ink). So "stamps" here are those two kinds.
+Agreed with the owner 2026-12-08. Markups (annotations) are their own layer on top of the page,
+so each one can be hovered, selected, moved and deleted.
+
+**Rendering:** page textures are rendered without annotations. Each annotation's appearance is
+rendered into its own small texture (transparent background) at the current zoom and drawn on
+top of its page. The rasterizer composites with alpha so a transparent bitmap stays transparent.
+
+**Markups in a document:**
+- *Existing*: the annotations in the file when it was opened. Read-only unless the toolbar
+  toggle **Allow editing existing markups** is on (off by default, per document tab).
+- *New*: placed since opening or the last save. Always editable.
+- Editable markups can be moved (drag) and deleted (Delete key or context menu). Moving an
+  existing markup shifts its `/Rect` and its geometry keys (`/InkList`, `/L`, `/Vertices`,
+  `/QuadPoints`, `/CL`) and sets `/M` to now; its appearance stream is kept. Deleting an
+  existing markup removes it from the page's `/Annots`.
+
+**Mouse and keys in the page view:**
+- Wheel: zoom, anchored at the cursor. Middle button drag: pan. Scrollbars, Page Up/Down,
+  Home/End also scroll.
+- Left click: select the markup under the cursor (Ctrl+click adds to the selection); click on
+  empty page: clear the selection. Left drag on a selected editable markup: move it.
+- Right click: context menu for the markup under the cursor (Delete, Properties).
+- Delete: delete the selected editable markups. Escape: clear the selection.
+
+**Saving:** File > Save (Ctrl+S) writes all changes of the tab (new, moved, deleted markups) as
+one incremental update to the same file; File > Save As writes a new file. After saving, the
+file is reopened from disk and the changes become existing markups.
+
+**Tabs:** one tab per open document, each with its own view, markups, selection and toggle. A
+tab with unsaved changes shows `*`; closing it (or the app) asks to save, discard or cancel.
+
+**Properties:** a small window showing the selected markup's kind, subject, author, created and
+modified dates, and text.
+
+### Milestone 5: Tools and stamps
+
+**Toolbar** (under the menu): Select, Text, Date, Line, Pen, the "Allow editing existing
+markups" toggle, and zoom controls. Menus hold the same commands.
+- *Text*: click on the page, type, Enter to finish (FreeText).
+- *Date*: the Text tool with today's date already filled in; a shortcut, not a special kind.
+- *Line*: drag for a straight line (Line annotation, §12.5.6.7).
+- *Pen*: draw freehand (Ink annotation).
+
+**Stamps:** a stamp is a saved group of one or more markups (text, ink, lines), placed together
+with one click. Text in a stamp may contain `{date}`, `{time}` and `{author}`, filled in when
+placed. Select markups, right click, **Save as stamp...**, give it a name.
+
+**Stamps panel** on the right: each stamp's name and a small preview. The first nine have keys
+1-9 (press the number, then click to place). Drag to reorder; the order decides the numbers.
+Delete and rename from the context menu.
+
+**Settings and stamps file:** `%APPDATA%\Hanko\hanko.ini` (author, date format) and
+`%APPDATA%\Hanko\stamps.ini`. Edit > Settings changes the settings. The author defaults to the
+Windows user name; the date format to `M-D-YYYY`.
+
+**Markup times:** `/CreationDate` is when a markup was placed; `/M` when it was last changed.
+Both come from the system clock and can't be edited.
+
+**How markups are written** (built and tested in M4 groundwork):
 
 **Markups written** (standard keys only, any viewer shows them):
 
@@ -206,61 +261,25 @@ A text appearance gets `/Matrix` = rotation by the page's `/Rotate` (counter-clo
 is upright on screen; its `/Rect` is the box that results. Ink strokes are converted point by
 point, so they need no matrix.
 
-**Templates:** `pdf-stamps.ini` next to the exe, hand-parsed INI, one `[stamp]` section each:
+### Milestone 6: Windows integration
 
-```
-[stamp]
-name = Date
-kind = text          ; text or ink
-text = {date}        ; {date}, {time} and {author} are filled in when placed
-size = 8             ; font size in points (text); height in points (ink)
-color = 0255D6
+So Windows recognises the app, like the owner's invoice tool (`buisness-stuff/tools/invoice`):
+- An icon (designed for Hanko: a seal stamp), in `assets/hanko.ico` with the usual sizes.
+- `src/app.rc`: the icon (resource 1, also the window and taskbar icon), version info
+  (product name Hanko, version, description, shown in Explorer's Properties), and the manifest.
+- `src/app.manifest`: asInvoker (no UAC), Windows 10/11, PerMonitorV2 DPI, long paths, modern
+  common controls.
+- build.bat compiles it with `rc.exe` and links it into both executables (`/MANIFEST:NO`).
 
-[stamp]
-name = My Initials
-kind = ink
-size = 30
-color = 0000FF
-width = 1.5          ; line width in points
-stroke = 0.1 0.2 0.15 0.25 ...   ; one line per stroke, x y pairs, 0..1 of the box height
-```
+### Final milestone: Move to the hanko repo
 
-Default templates when the file doesn't exist: Date, Text (asks for the text), Check mark.
-Initials and signatures are drawn in the app (Stamps > Draw New...) with the mouse or a pen,
-then saved as a template.
-
-**Settings:** `pdf.ini` next to the exe: `author` (default: the Windows user name) and
-`date_format` (default `M-D-YYYY`, like the sample's `12-8-2026`). Edit > Settings changes them.
-
-**In the viewer:**
-- Stamp palette on the left: the templates. Pick one, click on a page to place it.
-- Placed markups stay pending until saved: drawn over the page, can be dragged to move or
-  deleted with Delete. File > Save (Ctrl+S) writes them all as one incremental update to the same
-  file; File > Save As writes a copy. After saving, the file is reopened from disk.
-- Closing or opening another file with unsaved markups asks first.
-- Markup list (View > Markups): every markup in the file plus pending ones: page, kind, subject,
-  author, created, modified. Clicking one goes to its page.
-- Deleting saved markups is not part of this milestone.
-
-**Code:** shared modules `ini`, `settings`, `stamp_template`, `markup` (builds the annotation
-objects and appearance streams, adds them to an update), so the CLI can test writing:
-`pdf stamp <in> <out> <page> <x> <y> <template name> [text]`. GUI module `stamp_tools` for the
-palette, pending markups, drawing and the markup list.
-
-Defaults chosen without the owner (open questions 1 and 2 below): the author is one name from
-Settings, used for every markup, the Windows user name until changed; a markup placed "for"
-someone else (e.g. a colleague's initials) still carries the person who placed it, because `/T` is who
-made the markup.
-
-### Final milestone: Move to the bun repo
-
-The owner creates a GitHub repo `bun` and clones it to `D:\royal-git\bun`. The whole project
-moves there, with its git history, and the executable becomes `bun.exe`. Paths in CLAUDE.md
+The owner creates a GitHub repo `hanko` and clones it to `D:\royal-git\hanko`. The whole project
+moves there, with its git history, and the executable becomes `hanko.exe`. Paths in CLAUDE.md
 and the docs are updated to the new location.
 
 ## Open questions
 
-For Milestone 4 (stamps), not needed before then:
+Answered with defaults (Settings can change them):
 
 1. **Author name on markups:** the sample's markups all have author `<user-id>` (a Bluebeam user
    name). Should ours use a configured name that matches it?

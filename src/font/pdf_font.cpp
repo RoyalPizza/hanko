@@ -81,6 +81,24 @@ void pdf_font_load(PdfDocument& document, const PdfObject& dictionary, FontFiles
     }
 }
 
+bool pdf_font_load_system(const std::string& base_font, FontFiles& files, PdfFont& font)
+{
+    font = PdfFont{};
+    font.name = base_font;
+    if (!load_system(nullptr, base_font, files, font))
+    {
+        return false;
+    }
+
+    std::array<uint32_t, 256> unicode = {};
+    for (int code = 0; code < 256; code++)
+    {
+        unicode[(size_t)code] = encoding_win_ansi((uint8_t)code);
+    }
+    map_simple_glyphs(unicode, false, false, font);
+    return true;
+}
+
 size_t pdf_font_next_code(const PdfFont& font, const std::string& text, size_t position,
                           uint32_t& code)
 {

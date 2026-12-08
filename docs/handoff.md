@@ -26,7 +26,7 @@ build.bat           debug / "release" build, finds MSVC via vswhere
 compile_flags.txt   clangd flags, keep in step with build.bat
 src/cli/            pdf.exe: main (dispatch), commands (info dump annotate render test), tests
 src/gui/            pdf-gui.exe: gui_main (window, D3D11, menus), viewer (layout, zoom), texture
-third-party/imgui/  Dear ImGui v1.93.1 core + Win32/DX11 backends (version.txt)
+third-party/imgui/  Dear ImGui, git submodule at v1.93.1 (clone with --recursive)
 src/log.*           log_info/warning/error (stderr), log_output/_bytes (stdout)
 src/utf8.*          UTF-8 <-> UTF-16 at the Windows edge
 src/file.*          file_read_all, file_write_all (temp + MoveFileExW), file_same
@@ -75,9 +75,10 @@ Git repo on `main`, one commit, no remote.
 - Only the filters the samples need (Flate). Encrypted files are refused with a clear error.
 - Writer refuses files whose xref was rebuilt (damaged) for now.
 - Reference viewer for checking renders and edits: Foxit PDF Reader (installed).
-- The app is called **Bun**. Executable stays `pdf.exe` until the final milestone, when the
-  project moves to a new GitHub repo `bun` cloned at `D:\royal-git\bun` and the exe becomes
-  `bun.exe`.
+- The app is called **Hanko** (owner, 2026-12-08). Executables stay `pdf.exe` / `pdf-gui.exe`
+  until the final milestone, when the project moves to a new GitHub repo `hanko` cloned at
+  `D:\royal-git\hanko` and the exe becomes `hanko.exe`.
+- Dear ImGui is a git submodule (owner's choice), not a vendored copy.
 - Project stays at `D:\local-git\pdf`. Standards at `D:\royal-git\dev-standards`.
 - Git: no Claude co-author line in commits. Commit only when asked.
 

@@ -276,6 +276,23 @@ uint32_t encoding_win_ansi(uint8_t code)
     return WIN_ANSI[code];
 }
 
+bool encoding_unicode_to_win_ansi(uint32_t unicode, uint8_t& code)
+{
+    if (unicode == 0)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < WIN_ANSI.size(); i++)
+    {
+        if (WIN_ANSI[i] == unicode)
+        {
+            code = (uint8_t)i;
+            return true;
+        }
+    }
+    return false;
+}
+
 uint32_t encoding_glyph_name_to_unicode(const std::string& name)
 {
     for (const GlyphName& entry : GLYPH_NAMES)

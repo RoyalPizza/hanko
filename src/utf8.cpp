@@ -31,6 +31,61 @@ bool utf8_from_wide(const wchar_t* wide, std::string& out)
     return true;
 }
 
+// RFC 3629: 1 to 4 bytes per code point; the first byte says how many follow.
+void utf8_decode(std::string_view text, std::vector<uint32_t>& out)
+{
+    constexpr uint32_t REPLACEMENT = 0xFFFD;
+    out.clear();
+    size_t i = 0;
+    while (i < text.size())
+    {
+        uint8_t first = (uint8_t)text[i];
+        int extra = 0;
+        uint32_t value = 0;
+        if (first < 0x80)
+        {
+            value = first;
+        }
+        else if ((first & 0xE0) == 0xC0)
+        {
+            extra = 1;
+            value = first & 0x1F;
+        }
+        else if ((first & 0xF0) == 0xE0)
+        {
+            extra = 2;
+            value = first & 0x0F;
+        }
+        else if ((first & 0xF8) == 0xF0)
+        {
+            extra = 3;
+            value = first & 0x07;
+        }
+        else
+        {
+            out.push_back(REPLACEMENT);
+            i++;
+            continue;
+        }
+
+        bool valid = i + (size_t)extra < text.size();
+        for (int k = 1; valid && k <= extra; k++)
+        {
+            uint8_t next = (uint8_t)text[i + (size_t)k];
+            valid = (next & 0xC0) == 0x80;
+            value = (value << 6) | (next & 0x3F);
+        }
+        if (!valid)
+        {
+            out.push_back(REPLACEMENT);
+            i++;
+            continue;
+        }
+        out.push_back(value);
+        i += 1 + (size_t)extra;
+    }
+}
+
 bool utf8_to_wide(std::string_view text, std::vector<wchar_t>& out)
 {
     out.clear();

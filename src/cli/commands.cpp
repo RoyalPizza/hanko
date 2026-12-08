@@ -10,7 +10,11 @@
 #include "render/bitmap.hpp"
 #include "render/pdf_render.hpp"
 #include "cli/tests.hpp"
+#include "settings.hpp"
+#include "stamp/markup.hpp"
+#include "stamp/stamp_template.hpp"
 
+#include <cstdlib>
 #include <ctime>
 
 #include <cstdint>
@@ -252,6 +256,91 @@ int command_render(const std::vector<std::string>& arguments)
     }
     log_output("rendered page %zu at %lld dpi: %d x %d pixels in %.1f ms, wrote %s",
                page_index + 1, (long long)dpi, width, height, milliseconds, positional[2].c_str());
+    return EXIT_OK;
+}
+
+int command_stamp(const std::vector<std::string>& arguments)
+{
+    if (arguments.size() != 6 && arguments.size() != 7)
+    {
+        log_error("usage: pdf stamp <in.pdf> <out.pdf> <page> <x> <y> <template> [text]");
+        return EXIT_FAILED;
+    }
+
+    const std::string& in_path = arguments[0];
+    const std::string& out_path = arguments[1];
+    if (file_same(in_path, out_path))
+    {
+        log_error("the output must be a different file; originals are never modified");
+        return EXIT_FAILED;
+    }
+
+    char* x_end = nullptr;
+    char* y_end = nullptr;
+    double x = strtod(arguments[3].c_str(), &x_end);
+    double y = strtod(arguments[4].c_str(), &y_end);
+    if (*x_end != '\0' || *y_end != '\0')
+    {
+        log_error("x and y must be numbers (points): %s %s", arguments[3].c_str(),
+                  arguments[4].c_str());
+        return EXIT_FAILED;
+    }
+
+    std::vector<StampTemplate> templates;
+    if (!stamp_templates_load(stamp_templates_path(), templates))
+    {
+        stamp_templates_default(templates);
+    }
+    const StampTemplate* stamp = nullptr;
+    for (const StampTemplate& candidate : templates)
+    {
+        if (candidate.name == arguments[5])
+        {
+            stamp = &candidate;
+        }
+    }
+    if (stamp == nullptr)
+    {
+        log_error("no stamp template named \"%s\"", arguments[5].c_str());
+        for (const StampTemplate& candidate : templates)
+        {
+            log_info("  template: %s", candidate.name.c_str());
+        }
+        return EXIT_FAILED;
+    }
+
+    PdfDocument document;
+    if (!pdf_document_open(in_path, document))
+    {
+        return EXIT_FAILED;
+    }
+    size_t page_index = 0;
+    if (!parse_page_number(document, arguments[2], page_index))
+    {
+        return EXIT_FAILED;
+    }
+
+    Settings settings;
+    settings_load(settings_path(), settings);
+    FontFiles files;
+    PdfFont font;
+    if (!markup_load_font(files, font))
+    {
+        log_error("can't load the text font");
+        return EXIT_FAILED;
+    }
+
+    Markup markup;
+    std::string text = arguments.size() == 7 ? arguments[6] : "";
+    markup_from_template(*stamp, text, settings, time(nullptr), page_index, x, y, font, markup);
+    std::vector<uint8_t> out;
+    if (!markup_write(document, { markup }, out) || !file_write_all(out_path, out))
+    {
+        return EXIT_FAILED;
+    }
+
+    log_output("stamped \"%s\" on page %zu at %g, %g; wrote %s", stamp->name.c_str(),
+               page_index + 1, x, y, out_path.c_str());
     return EXIT_OK;
 }
 

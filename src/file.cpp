@@ -10,6 +10,7 @@
 #include <system_error>
 
 constexpr const wchar_t* TEMPORARY_PREFIX = L"pdf";
+constexpr const char* APP_FOLDER_NAME = "Hanko";
 
 static FILE* file_open(const std::string& path, const wchar_t* mode);
 
@@ -104,6 +105,55 @@ bool file_write_all(const std::string& path, const std::vector<uint8_t>& data)
     }
 
     return true;
+}
+
+bool file_exists(const std::string& path)
+{
+    std::vector<wchar_t> wide_path;
+    if (!utf8_to_wide(path, wide_path))
+    {
+        return false;
+    }
+    DWORD attributes = GetFileAttributesW(wide_path.data());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+std::string file_executable_folder()
+{
+    wchar_t path[MAX_PATH];
+    DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::string folder;
+    if (len == 0 || len >= MAX_PATH || !utf8_from_wide(path, folder))
+    {
+        return "";
+    }
+    size_t slash = folder.find_last_of("\\/");
+    return slash == std::string::npos ? "" : folder.substr(0, slash + 1);
+}
+
+std::string file_app_data_folder()
+{
+    const wchar_t* app_data = _wgetenv(L"APPDATA");
+    std::string folder;
+    if (app_data == nullptr || !utf8_from_wide(app_data, folder) || folder.empty())
+    {
+        return file_executable_folder();
+    }
+    folder += std::string("\\") + APP_FOLDER_NAME + "\\";
+
+    std::vector<wchar_t> wide_folder;
+    std::error_code error;
+    if (!utf8_to_wide(folder, wide_folder))
+    {
+        return file_executable_folder();
+    }
+    std::filesystem::create_directories(std::filesystem::path(wide_folder.data()), error);
+    if (error)
+    {
+        log_warning("can't create %s; using the program's folder", folder.c_str());
+        return file_executable_folder();
+    }
+    return folder;
 }
 
 bool file_same(const std::string& path_a, const std::string& path_b)

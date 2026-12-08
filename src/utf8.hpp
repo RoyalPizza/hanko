@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -8,6 +9,9 @@
 
 // Converts a null-terminated UTF-16 string to UTF-8. Returns false if it isn't valid UTF-16.
 bool utf8_from_wide(const wchar_t* wide, std::string& out);
+
+// Decodes UTF-8 into Unicode code points. Invalid bytes become U+FFFD.
+void utf8_decode(std::string_view text, std::vector<uint32_t>& out);
 
 // Converts UTF-8 to a null-terminated UTF-16 buffer for W APIs. Returns false if the input
 // isn't valid UTF-8.

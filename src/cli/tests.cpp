@@ -14,6 +14,13 @@
 #include "render/geometry.hpp"
 #include "render/pdf_render.hpp"
 #include "render/stroke.hpp"
+#include "ini.hpp"
+#include "pdf/pdf_date.hpp"
+#include "settings.hpp"
+#include "stamp/markup.hpp"
+#include "stamp/stamp_template.hpp"
+
+#include <ctime>
 
 #include <cstdint>
 #include <cstdio>
@@ -57,6 +64,9 @@ static void test_render(TestRun& run);
 static std::string build_page_pdf(const std::string& content, int rotate,
                                   const std::string& form_content);
 static void test_render_review_fixes(TestRun& run);
+static void test_stamps(TestRun& run);
+static void test_markup_write(TestRun& run);
+static int count_ink(const Bitmap& bitmap, int x0, int y0, int x1, int y1);
 static bool pixel_is(const Bitmap& bitmap, int x, int y, uint8_t r, uint8_t g, uint8_t b);
 static void pdf_begin(TestPdf& pdf);
 static void pdf_add_object(TestPdf& pdf, int number, const std::string& body);
@@ -81,6 +91,8 @@ int tests_run()
     test_stale_xref_entry(run);
     test_render(run);
     test_render_review_fixes(run);
+    test_stamps(run);
+    test_markup_write(run);
     test_update(run, build_classic_pdf(), false, "update (xref table)");
     test_update(run, build_xref_stream_pdf(false), true, "update (xref stream)");
     test_update(run, build_xref_stream_pdf(true), false, "update (hybrid)");
@@ -529,6 +541,138 @@ static void test_render_review_fixes(TestRun& run)
     Matrix stretched = { 100.0, 0.0, 0.0, 0.01, 0.0, 0.0 };
     double smallest = matrix_min_scale(stretched);
     check(run, smallest > 0.0099 && smallest < 0.0101, "matrix: smallest scale");
+}
+
+// INI parsing, stamp templates, date formats.
+static void test_stamps(TestRun& run)
+{
+    IniFile ini;
+    ini_parse("\xEF\xBB\xBF; comment\n[stamp]\nname = A\nstroke = 0 0 1 1\nstroke = 0.5 0.5\r\n"
+              "[stamp]\nname = B ; trailing comment\n",
+              ini);
+    check(run, ini.sections.size() == 2 && ini_get(ini, 1, "name", "") == "B",
+          "ini: byte order mark, comments, repeated sections");
+
+    std::vector<StampTemplate> templates;
+    check(run,
+          stamp_templates_from_ini(ini, templates) && templates.size() == 2 &&
+              templates[0].strokes.size() == 2 && templates[0].strokes[1].size() == 1,
+          "templates: repeated stroke keys");
+
+    std::vector<StampTemplate> defaults;
+    stamp_templates_default(defaults);
+    IniFile written;
+    stamp_templates_to_ini(defaults, written);
+    IniFile reread;
+    ini_parse(ini_format(written), reread);
+    std::vector<StampTemplate> again;
+    check(run,
+          stamp_templates_from_ini(reread, again) && again.size() == defaults.size() &&
+              again[1].ask && again[2].kind == StampKind::INK && again[2].strokes.size() == 1 &&
+              again[2].strokes[0].size() == 3,
+          "templates: round trip of the defaults");
+
+    struct tm moment = {};
+    moment.tm_year = 2026 - 1900;
+    moment.tm_mon = 11;
+    moment.tm_mday = 8;
+    moment.tm_hour = 9;
+    moment.tm_min = 5;
+    moment.tm_isdst = -1;
+    time_t when = mktime(&moment);
+    Settings settings;
+    settings.author = "Tester";
+    check(run, settings_format_date(settings, when) == "12-8-2026", "date: M-D-YYYY");
+    settings.date_format = "YYYY-MM-DD";
+    check(run, settings_format_date(settings, when) == "2026-12-08", "date: YYYY-MM-DD");
+    check(run,
+          stamp_fill_text("{date} {time} {author}", settings, when) == "2026-12-08 09:05 Tester",
+          "stamp text placeholders");
+
+    std::string pdf_date;
+    check(run,
+          pdf_date_from_time(when, pdf_date) && pdf_date.compare(0, 16, "D:20261208090500") == 0,
+          "PDF date from a time");
+    check(run, pdf_date_display("D:20261208090500-05'00'") == "2026-12-08 09:05:00",
+          "PDF date for display");
+}
+
+// A text and an ink markup on a rotated page: written, read back, and drawn.
+static void test_markup_write(TestRun& run)
+{
+    PdfDocument document;
+    document.data = to_bytes(build_page_pdf("", 90, ""));
+    check(run, pdf_document_load(document), "markup: page loads");
+
+    FontFiles files;
+    PdfFont font;
+    check(run, markup_load_font(files, font), "markup: text font loads");
+
+    std::vector<StampTemplate> defaults;
+    stamp_templates_default(defaults);
+    Settings settings;
+    settings.author = "Tester";
+    time_t when = time(nullptr);
+    Markup text;
+    Markup ink;
+    markup_from_template(defaults[0], "", settings, when, 0, 50.0, 25.0, font, text);
+    markup_from_template(defaults[2], "", settings, when, 0, 50.0, 70.0, font, ink);
+
+    std::vector<uint8_t> out;
+    check(run, markup_write(document, { text, ink }, out), "markup: writes");
+
+    PdfDocument written;
+    written.data = out;
+    check(run, pdf_document_load(written) && !written.repaired, "markup: result loads");
+    const PdfObject* page = pdf_document_get(written, written.pages[0].number);
+    const PdfObject* annotations = pdf_dictionary_get_resolved(written, *page, "Annots");
+    check(run, annotations->type == PdfType::ARRAY && annotations->items.size() == 2,
+          "markup: two annotations on the page");
+    if (annotations->type != PdfType::ARRAY || annotations->items.size() != 2)
+    {
+        return;
+    }
+
+    const PdfObject* first = pdf_resolve(written, &annotations->items[0]);
+    const PdfObject* second = pdf_resolve(written, &annotations->items[1]);
+    const PdfObject* created = pdf_dictionary_get(*first, "CreationDate");
+    const PdfObject* modified = pdf_dictionary_get(*first, "M");
+    check(run,
+          pdf_is_name(pdf_dictionary_get(*first, "Subtype"), "FreeText") &&
+              pdf_is_name(pdf_dictionary_get(*second, "Subtype"), "Ink"),
+          "markup: FreeText and Ink");
+    check(run,
+          pdf_dictionary_get(*first, "T") != nullptr &&
+              pdf_dictionary_get(*first, "T")->text == "Tester",
+          "markup: author");
+    check(run, created != nullptr && modified != nullptr && created->text == modified->text,
+          "markup: created and modified dates");
+    check(run, pdf_dictionary_get(*first, "NM")->text != pdf_dictionary_get(*second, "NM")->text,
+          "markup: unique names");
+
+    // Drawn where they were placed (display points = pixels at 72 dpi).
+    RenderCache cache;
+    Bitmap bitmap;
+    pdf_render_page(written, cache, 0, 72.0, IntRect{ 0, 0, 100, 100 }, true, bitmap);
+    check(run, count_ink(bitmap, 35, 18, 65, 32) > 10, "markup: text drawn at its place");
+    check(run, count_ink(bitmap, 40, 60, 60, 80) > 10, "markup: ink drawn at its place");
+}
+
+// Pixels in the rectangle that aren't white.
+static int count_ink(const Bitmap& bitmap, int x0, int y0, int x1, int y1)
+{
+    int count = 0;
+    for (int y = y0; y < y1; y++)
+    {
+        for (int x = x0; x < x1; x++)
+        {
+            if (!pixel_is(bitmap, x, y, 255, 255, 255))
+            {
+                count++;
+            }
+        }
+    }
+    return count;
 }
 
 // Appends a new object and changes the page, then reopens the result.

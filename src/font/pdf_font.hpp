@@ -46,6 +46,10 @@ struct FontFiles
 void pdf_font_load(PdfDocument& document, const PdfObject& dictionary, FontFiles& files,
                    PdfFont& font);
 
+// Loads the Windows font that stands in for a standard font name (e.g. "Helvetica" -> Arial)
+// as a simple WinAnsi font. Returns false if it can't be read.
+bool pdf_font_load_system(const std::string& base_font, FontFiles& files, PdfFont& font);
+
 // Reads the next character code from a string shown with this font. Returns the number of
 // bytes used (1 or 2), or 0 at the end.
 size_t pdf_font_next_code(const PdfFont& font, const std::string& text, size_t position,

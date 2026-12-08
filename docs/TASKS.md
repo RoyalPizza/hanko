@@ -75,7 +75,8 @@ next. Milestones are described in `design.md`.
 
 ## Milestone 3: Viewer GUI
 
-- [x] Vendor Dear ImGui (source) in `third-party/imgui/`, built at `/W0` as external
+- [x] Dear ImGui in `third-party/imgui/` (now a git submodule at v1.93.1), built at `/W0` as
+      external
 - [x] Window, D3D11 device, main loop (ImGui Win32 + DX11 backends)
 - [x] Open file (dialog and command-line argument)
 - [x] Page as texture, scroll and pan
@@ -84,20 +85,43 @@ next. Milestones are described in `design.md`.
 - [x] Page navigation for multi-page files
 - [x] Done check: the sample opens and reads comfortably at any zoom
 
-## Milestone 4+: Features
+## Milestone 4: Editor core
 
-Each designed in `design.md` before it is built.
+- [x] Groundwork: `ini`, `settings`, `stamp_template`, `markup` (FreeText/Ink writer with
+      appearance streams, upright on rotated pages), `pdf stamp` CLI command
+- [x] Tests for the groundwork (ini, templates, dates, markup write and read back)
+- [ ] Rasterizer composites with alpha (transparent bitmaps)
+- [ ] Render one annotation's appearance into its own bitmap; pages render without annotations
+- [ ] Viewer: annotation layer (one texture per annotation), hit testing
+- [ ] Mouse: wheel zoom at cursor, middle-drag pan, left click select, Ctrl+click add
+- [ ] Editor model per document: existing vs new markups, selection, read-only toggle
+- [ ] Move (drag) and delete editable markups; context menu; Delete and Escape keys
+- [ ] Writer: moved existing markups (Rect + geometry + /M) and deleted ones (/Annots)
+- [ ] Save (Ctrl+S) and Save As; reopen after saving
+- [ ] Tabs: several documents, unsaved marker, ask before closing
+- [ ] Properties window for the selected markup
+- [ ] Done check: open the sample, toggle editing, move a markup, delete one, place nothing
+      else, save to a copy, reopen: the changes are there and the rest is untouched
 
-- [ ] Stamps: text and date markups (FreeText)
-- [ ] Initials and signature: draw once, save the strokes, place as Ink
-- [ ] Markup list: subject, page, author, dates
-- [ ] Settings: author name, templates folder
+## Milestone 5: Tools and stamps
 
-## Final milestone: Move to the bun repo
+- [ ] Toolbar: Select, Text, Date, Line, Pen, editing toggle, zoom
+- [ ] Text tool (type on the page), Date tool (text prefilled with today's date)
+- [ ] Line tool (Line annotation) and Pen tool (freehand Ink)
+- [ ] Stamps as groups of markups; Save as stamp from a selection
+- [ ] Stamps panel: name, preview, keys 1-9 by order, drag to reorder, rename, delete
+- [ ] Settings and stamps in `%APPDATA%\Hanko\`; Edit > Settings
 
-- [ ] Owner creates the GitHub repo `bun` and clones it to `D:\royal-git\bun`
+## Milestone 6: Windows integration
+
+- [ ] Icon (`assets/hanko.ico`), resource script with icon, version info and manifest
+- [ ] build.bat: rc.exe, link into both executables; window and taskbar icon
+
+## Final milestone: Move to the hanko repo
+
+- [ ] Owner creates the GitHub repo `hanko` and clones it to `D:\royal-git\hanko`
 - [ ] Move the project there, keeping git history
-- [ ] Rename the executable to `bun.exe` (build.bat, usage text, docs)
+- [ ] Rename the executable to `hanko.exe` (build.bat, usage text, docs)
 - [ ] Update paths in CLAUDE.md and docs; build and `test` pass in the new location
 
 ## Notes
