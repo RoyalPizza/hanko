@@ -37,6 +37,7 @@ struct ToolButton
 
 constexpr ToolButton TOOL_BUTTONS[] = {
     { ICON_SELECT, "Select and move markups (V)", Tool::SELECT, ImGuiKey_V },
+    { ICON_HAND, "Hand: drag to pan (H)", Tool::HAND, ImGuiKey_H },
     { ICON_TEXT, "Text: click on the page and type, Enter to finish (T)", Tool::TEXT, ImGuiKey_T },
     { ICON_DATE, "Date: click to place today's date (D)", Tool::DATE, ImGuiKey_D },
     { ICON_LINE, "Line: drag for a straight line (L)", Tool::LINE, ImGuiKey_L },

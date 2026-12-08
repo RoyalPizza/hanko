@@ -494,7 +494,7 @@ static void run_frame()
     DocumentTab* tab = active_tab();
     if (tab != nullptr)
     {
-        editor_draw_properties(*tab);
+        editor_draw_properties(*tab, gui.tools);
     }
 
     ImGui::Render();
@@ -587,7 +587,17 @@ static void draw_menu()
         }
         ImGui::Separator();
         ImGui::MenuItem("Allow editing existing markups", nullptr, &tab->allow_editing);
-        ImGui::MenuItem("Properties", nullptr, &tab->show_properties);
+        if (ImGui::MenuItem("Properties", nullptr, gui.tools.show_properties))
+        {
+            if (gui.tools.show_properties)
+            {
+                gui.tools.show_properties = false;
+            }
+            else
+            {
+                editor_open_properties(*tab, gui.tools);
+            }
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Tools"))
@@ -598,11 +608,9 @@ static void draw_menu()
             const char* key;
             Tool tool;
         };
-        const ToolItem items[] = { { "Select", "V", Tool::SELECT },
-                                   { "Text", "T", Tool::TEXT },
-                                   { "Date", "D", Tool::DATE },
-                                   { "Line", "L", Tool::LINE },
-                                   { "Pen", "P", Tool::PEN } };
+        const ToolItem items[] = { { "Select", "V", Tool::SELECT }, { "Hand", "H", Tool::HAND },
+                                   { "Text", "T", Tool::TEXT },     { "Date", "D", Tool::DATE },
+                                   { "Line", "L", Tool::LINE },     { "Pen", "P", Tool::PEN } };
         for (const ToolItem& item : items)
         {
             if (ImGui::MenuItem(item.label, item.key, gui.tools.tool == item.tool))
@@ -1211,6 +1219,7 @@ static void read_command_line()
         }
         if (argument == "--test-resize" && i + 3 < count)
         {
+            resize_handle = Handle::NONE;
             std::string name;
             std::string x;
             std::string y;
@@ -1321,7 +1330,7 @@ static void read_command_line()
     if (select_markup > 0 && select_markup <= (int)tab->markups.size())
     {
         tab->markups[(size_t)select_markup - 1].selected = true;
-        tab->show_properties = true;
+        gui.tools.open_properties = true;
     }
 
     // The same steps a mouse drag, the Delete key and Save As take.

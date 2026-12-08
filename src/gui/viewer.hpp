@@ -4,6 +4,8 @@
 #include "pdf/pdf_document.hpp"
 #include "render/pdf_render.hpp"
 
+#include "imgui.h"
+
 #include <d3d11.h>
 
 #include <string>
@@ -80,6 +82,8 @@ struct Viewer
     float origin_y = 0.0f;
     bool hovered = false;
     bool panning = false;
+    bool left_button_pans = false; // set by the caller: the Hand tool is on
+    ImGuiMouseButton pan_button = ImGuiMouseButton_Middle;
     float wheel_total = 0.0f; // wheel movement not yet turned into zoom steps
 };
 

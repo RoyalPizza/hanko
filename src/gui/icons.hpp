@@ -7,6 +7,7 @@
 #define ICON_OPEN "\xEF\x81\xBC"      // folder-open, U+F07C
 #define ICON_SAVE "\xEF\x83\x87"      // floppy-disk, U+F0C7
 #define ICON_SELECT "\xEF\x89\x85"    // arrow-pointer, U+F245
+#define ICON_HAND "\xEF\x89\x96"      // hand, U+F256
 #define ICON_TEXT "\xEF\x80\xB1"      // font, U+F031
 #define ICON_DATE "\xEF\x81\xB3"      // calendar-days, U+F073
 #define ICON_LINE "\xEF\x9C\x95"      // slash, U+F715

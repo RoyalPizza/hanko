@@ -17,6 +17,7 @@
 enum class Tool
 {
     SELECT,
+    HAND,  // drag: pan the view
     TEXT,  // click, type, Enter
     DATE,  // click: text with today's date
     LINE,  // drag: a straight line
@@ -53,6 +54,14 @@ struct Tools
     int rename_index = -1; // stamp being renamed from the panel
     int delete_index = -1; // stamp waiting for "Delete?" to be answered
     char rename_buffer[MAX_STAMP_NAME] = {};
+
+    // The Properties window: one for the app, showing the active tab's selection.
+    bool show_properties = false;
+    bool open_properties = false;  // open it next to the selection once the page is laid out
+    bool place_properties = false; // move it to (properties_x, properties_y) next frame
+    float properties_x = 0.0f;
+    float properties_y = 0.0f;
+    float properties_pivot_x = 0.0f; // 1: the point is its top-right corner, 0: top-left
 
     bool show_settings = false;
     char author[MAX_STAMP_NAME] = {};

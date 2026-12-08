@@ -288,17 +288,23 @@ bool viewer_begin(Viewer& viewer, ID3D11Device* device)
     viewer.view_height = window_size.y;
     viewer.hovered = ImGui::IsWindowHovered();
 
-    // The middle button pans.
-    if (viewer_mouse_in_pages(viewer) && ImGui::IsMouseClicked(ImGuiMouseButton_Middle) &&
-        !ImGui::IsAnyItemActive())
+    // The middle button pans, and the left one too with the Hand tool.
+    bool in_pages = viewer_mouse_in_pages(viewer) && !ImGui::IsAnyItemActive();
+    if (in_pages && ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
     {
         viewer.panning = true;
+        viewer.pan_button = ImGuiMouseButton_Middle;
     }
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+    else if (in_pages && viewer.left_button_pans && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    {
+        viewer.panning = true;
+        viewer.pan_button = ImGuiMouseButton_Left;
+    }
+    if (!ImGui::IsMouseDown(viewer.pan_button))
     {
         viewer.panning = false;
     }
-    if (viewer.panning)
+    if (viewer.panning || (viewer.left_button_pans && in_pages))
     {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     }

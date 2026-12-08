@@ -280,3 +280,15 @@ Things learned while doing the tasks above.
 - Status bar: shows the file name, not the whole path (owner, 2026-12-08).
 - Stamps panel: one selectable covers each stamp's name and preview, so the whole entry
   highlights and is clickable (owner, 2026-12-08).
+- Hand tool (H): left drag pans like the middle button; hand cursor over the pages. The viewer
+  pans with the left button when the editor sets `left_button_pans` (owner, 2026-12-08).
+- Speed: debug builds render about 10x slower than release (a page: ~500 ms vs ~50 ms), so
+  zoom feels slow in debug. Build `release` when the owner tries the app.
+- Properties (owner, 2026-12-08): one window for the app (Tools::show_properties), sized to its
+  contents (fixed label and value columns, long text wraps), opened next to the selection
+  (right of it, else left, else the right edge). From the command line (`--select`) it opens
+  once the page is laid out.
+- Hand-tool review fixes: thin selections shrink from corners (a side already under the
+  minimum doesn't block), a move or resize stops on Escape, Delete, a cleared selection or a
+  tool change, the Hand cursor only when no other item has the mouse, `--test-resize` resets
+  its handle per option. Not done: the full path in the tab tooltip (owner wants the name).

@@ -25,7 +25,10 @@ constexpr double PEN_STEP = 0.5;        // display points between recorded pen p
 constexpr double MIN_LINE_LENGTH = 1.0; // display points
 constexpr float TYPING_WIDTH = 260.0f;
 constexpr float GHOST_ALPHA = 0.6f;
-constexpr float PROPERTIES_WIDTH = 360.0f;
+constexpr float PROPERTIES_LABEL_WIDTH = 80.0f;  // at 100% display scale
+constexpr float PROPERTIES_VALUE_WIDTH = 240.0f; // long text wraps at this width
+constexpr float PROPERTIES_HEIGHT = 240.0f;      // about its height, to keep it on screen
+constexpr float PROPERTIES_GAP = 16.0f;          // between the selection and the window
 constexpr float PROPERTIES_MARGIN = 40.0f;
 constexpr size_t SHORT_NAME_START = 12; // characters kept before "..." in a shortened name
 constexpr size_t SHORT_NAME_END = 9;    // and after it (the end often tells files apart)
@@ -79,6 +82,7 @@ static void draw_markups(DocumentTab& tab, Tools& tools, ID3D11Device* device, i
 static void draw_handles(DocumentTab& tab);
 static void draw_context_menu(DocumentTab& tab, Tools& tools);
 static void clear_selection(DocumentTab& tab);
+static void stop_dragging(DocumentTab& tab);
 static bool any_selected_editable(const DocumentTab& tab);
 static std::string text_value(PdfDocument& document, const PdfObject& object, const char* key);
 static std::string file_name(const std::string& path);
@@ -146,6 +150,7 @@ bool editor_markup_editable(const DocumentTab& tab, const EditorMarkup& markup)
 
 void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device)
 {
+    tab.viewer.left_button_pans = tools.tool == Tool::HAND;
     if (!viewer_begin(tab.viewer, device))
     {
         return;
@@ -158,6 +163,7 @@ void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device)
     }
     else
     {
+        stop_dragging(tab);
         handle_tool(tab, tools, hovered);
     }
     if (tools.tool != Tool::TEXT && tab.typing)
@@ -182,6 +188,7 @@ void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device)
 
 void editor_delete_selected(DocumentTab& tab)
 {
+    stop_dragging(tab);
     for (EditorMarkup& markup : tab.markups)
     {
         if (markup.selected && !markup.deleted && editor_markup_editable(tab, markup))
@@ -290,21 +297,84 @@ bool editor_save(DocumentTab& tab, const std::string& path)
     return true;
 }
 
-void editor_draw_properties(DocumentTab& tab)
+void editor_open_properties(DocumentTab& tab, Tools& tools)
 {
-    if (!tab.show_properties)
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    float scale = (float)tab.viewer.dpi_scale;
+    float width = (PROPERTIES_LABEL_WIDTH + PROPERTIES_VALUE_WIDTH) * scale +
+                  4.0f * ImGui::GetStyle().WindowPadding.x;
+    float height = PROPERTIES_HEIGHT * scale;
+    float right = viewport->WorkPos.x + viewport->WorkSize.x;
+    float bottom = viewport->WorkPos.y + viewport->WorkSize.y;
+
+    // The selection's box on screen.
+    bool found = false;
+    ImVec2 box_min(0.0f, 0.0f);
+    ImVec2 box_max(0.0f, 0.0f);
+    for (const EditorMarkup& markup : tab.markups)
+    {
+        if (!markup.selected || markup.deleted ||
+            !viewer_page_visible(tab.viewer, markup.page_index))
+        {
+            continue;
+        }
+        ImVec2 min;
+        ImVec2 max;
+        markup_screen_rect(tab, markup, min, max);
+        box_min = found ? ImVec2(std::fmin(box_min.x, min.x), std::fmin(box_min.y, min.y)) : min;
+        box_max = found ? ImVec2(std::fmax(box_max.x, max.x), std::fmax(box_max.y, max.y)) : max;
+        found = true;
+    }
+
+    // Right of the selection, or left of it if there is no room; else at the right edge.
+    float gap = PROPERTIES_GAP * scale;
+    tools.properties_pivot_x = 0.0f;
+    tools.properties_x = box_max.x + gap;
+    tools.properties_y = box_min.y;
+    if (!found)
+    {
+        tools.properties_x = right - width - PROPERTIES_MARGIN * scale;
+        tools.properties_y = viewport->WorkPos.y + viewport->WorkSize.y * 0.25f;
+    }
+    else if (tools.properties_x + width > right && box_min.x - gap - width >= viewport->WorkPos.x)
+    {
+        tools.properties_pivot_x = 1.0f;
+        tools.properties_x = box_min.x - gap;
+    }
+    else if (tools.properties_x + width > right)
+    {
+        tools.properties_x = right - width - PROPERTIES_MARGIN * scale;
+    }
+    tools.properties_y =
+        std::fmax(viewport->WorkPos.y, std::fmin(tools.properties_y, bottom - height));
+    tools.place_properties = true;
+    tools.show_properties = true;
+}
+
+void editor_draw_properties(DocumentTab& tab, Tools& tools)
+{
+    // Opened from the command line: wait until the page is laid out, so the selection's place
+    // on screen is known.
+    const Viewer& viewer = tab.viewer;
+    bool laid_out = viewer.view_width > 0.0f && viewer.zoom_request == ZoomRequest::NONE &&
+                    viewer.page_request < 0 && !viewer.scroll_request;
+    if (tools.open_properties && laid_out)
+    {
+        editor_open_properties(tab, tools);
+        tools.open_properties = false;
+    }
+    if (!tools.show_properties)
     {
         return;
     }
-
-    // First shown at the right edge, out of the way of the pages' left side.
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(
-        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - PROPERTIES_WIDTH - PROPERTIES_MARGIN,
-               viewport->WorkPos.y + viewport->WorkSize.y * 0.25f),
-        ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(PROPERTIES_WIDTH, 0.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Properties", &tab.show_properties))
+    if (tools.place_properties)
+    {
+        ImGui::SetNextWindowPos(ImVec2(tools.properties_x, tools.properties_y), ImGuiCond_Always,
+                                ImVec2(tools.properties_pivot_x, 0.0f));
+        tools.place_properties = false;
+    }
+    if (!ImGui::Begin("Properties", &tools.show_properties,
+                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
     {
         ImGui::End();
         return;
@@ -329,8 +399,13 @@ void editor_draw_properties(DocumentTab& tab)
     {
         ImGui::Text("%d markups selected.", count);
     }
-    else if (ImGui::BeginTable("properties", 2, ImGuiTableFlags_SizingStretchProp))
+    else if (ImGui::BeginTable("properties", 2, ImGuiTableFlags_SizingFixedFit))
     {
+        float scale = (float)tab.viewer.dpi_scale;
+        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed,
+                                PROPERTIES_LABEL_WIDTH * scale);
+        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthFixed,
+                                PROPERTIES_VALUE_WIDTH * scale);
         const char* labels[] = { "Kind", "Subject", "Author", "Created", "Modified", "Text" };
         const std::string* values[] = { &selected->kind,     &selected->subject,
                                         &selected->author,   &selected->created,
@@ -732,6 +807,14 @@ static void apply_resize(DocumentTab& tab, Tools& tools, double x, double y)
     double height = box[3] - box[1];
     double min_scale_x = std::fmin(1.0, MIN_RESIZE_SIZE / width);
     double min_scale_y = std::fmin(1.0, MIN_RESIZE_SIZE / height);
+    // A uniform scale stops when a side reaches the minimum; a side already smaller than it
+    // (a thin line) doesn't count, or nothing could shrink.
+    double min_corner_scale = std::fmax(width > MIN_RESIZE_SIZE ? MIN_RESIZE_SIZE / width : 0.0,
+                                        height > MIN_RESIZE_SIZE ? MIN_RESIZE_SIZE / height : 0.0);
+    if (min_corner_scale == 0.0)
+    {
+        min_corner_scale = 1.0;
+    }
     double origin_x = box[0];
     double origin_y = box[1];
     double scale_x = 1.0;
@@ -822,7 +905,7 @@ static void apply_resize(DocumentTab& tab, Tools& tools, double x, double y)
         double dx = dragged_x - anchor_x;
         double dy = dragged_y - anchor_y;
         double scale = ((x - anchor_x) * dx + (y - anchor_y) * dy) / (dx * dx + dy * dy);
-        scale = std::fmax(scale, std::fmax(min_scale_x, min_scale_y));
+        scale = std::fmax(scale, min_corner_scale);
         origin_x = anchor_x;
         origin_y = anchor_y;
         scale_x = scale;
@@ -1183,17 +1266,26 @@ static void draw_context_menu(DocumentTab& tab, Tools& tools)
     ImGui::Separator();
     if (ImGui::MenuItem("Properties"))
     {
-        tab.show_properties = true;
+        editor_open_properties(tab, tools);
     }
     ImGui::EndPopup();
 }
 
 static void clear_selection(DocumentTab& tab)
 {
+    stop_dragging(tab);
     for (EditorMarkup& markup : tab.markups)
     {
         markup.selected = false;
     }
+}
+
+// Ends a move or resize of the selection, keeping what it has done so far.
+static void stop_dragging(DocumentTab& tab)
+{
+    tab.drag_armed = false;
+    tab.resize_handle = Handle::NONE;
+    tab.resize_start.clear();
 }
 
 static bool any_selected_editable(const DocumentTab& tab)
@@ -1276,6 +1368,7 @@ static void handle_tool(DocumentTab& tab, Tools& tools, int hovered)
     switch (tools.tool)
     {
         case Tool::SELECT:
+        case Tool::HAND: // the viewer pans
             return;
 
         case Tool::TEXT:

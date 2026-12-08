@@ -23,7 +23,11 @@ Last updated: 2026-12-08.
   handles with text; a new line alone gets end handles); new text scales its font size, ink and
   lines their points; existing markups get a transform of /Rect + geometry keys, /DA font size
   for text, /M. Cursors: resize arrows, move arrow, hand while panning. `--test-resize`.
-- Tab names: long names shortened in the middle, full file name in a tooltip.
+- Tab names: long names shortened in the middle, full file name in a tooltip. Window title is
+  "Hanko"; status bar shows the file name; Settings only in the Tools menu; stamps panel
+  entries selectable as a whole; Hand tool (H) pans with a left drag; one Properties window,
+  sized to fit, opened next to the selection.
+- Build `release` for the owner to try: debug renders ~10x slower.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).

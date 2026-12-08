@@ -302,6 +302,9 @@ dragged.
 **Cursors:** resize arrows over a handle (and while dragging it), the four-way move arrow over
 a selected editable markup (and while moving), a hand while panning with the middle button.
 
+**Hand tool** (owner, 2026-12-08): a toolbar and menu tool (key H) where a left drag pans, for
+those who prefer it to the middle button. The cursor is a hand over the pages.
+
 ### Maybe later: a pure Win32 branch
 
 After the final milestone, the owner may try a branch with the GUI in plain Win32 (no Dear

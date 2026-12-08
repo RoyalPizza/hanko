@@ -96,7 +96,6 @@ struct DocumentTab
     double resize_offset_x = 0.0; // from the mouse to the handle's point, display points
     double resize_offset_y = 0.0;
     std::vector<ResizeStart> resize_start;
-    bool show_properties = false;
     int id = 0; // unique per tab, for ImGui
 
     // Text tool: typing a new text markup at a display point.
@@ -125,8 +124,12 @@ void editor_close(DocumentTab& tab);
 // current tool.
 void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device);
 
-// The properties window for the selection, if show_properties is on.
-void editor_draw_properties(DocumentTab& tab);
+// Opens the Properties window next to the selection (at the right edge if nothing is
+// selected).
+void editor_open_properties(DocumentTab& tab, Tools& tools);
+
+// The Properties window for the tab's selection, if tools.show_properties is on.
+void editor_draw_properties(DocumentTab& tab, Tools& tools);
 
 // Writes all unsaved changes to path (the same file, or a new one for Save As), then reopens
 // it from disk. Logs and returns false on failure; nothing is lost then.
