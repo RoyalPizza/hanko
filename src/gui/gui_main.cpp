@@ -46,6 +46,21 @@ constexpr DWORD OCCLUDED_SLEEP_MS = 10;
 constexpr const char* LOG_FILE_NAME = "hanko.log";
 constexpr int SCREENSHOT_FRAMES = 5; // frames drawn before a --screenshot is taken
 
+// Handle names for --test-resize.
+struct HandleName
+{
+    const char* name;
+    Handle handle;
+};
+
+constexpr HandleName HANDLE_NAMES[] = {
+    { "top-left", Handle::TOP_LEFT },         { "top", Handle::TOP },
+    { "top-right", Handle::TOP_RIGHT },       { "right", Handle::RIGHT },
+    { "bottom-right", Handle::BOTTOM_RIGHT }, { "bottom", Handle::BOTTOM },
+    { "bottom-left", Handle::BOTTOM_LEFT },   { "left", Handle::LEFT },
+    { "line-start", Handle::LINE_START },     { "line-end", Handle::LINE_END },
+};
+
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wparam,
                                                              LPARAM lparam);
 
@@ -1169,7 +1184,8 @@ static void update_title()
 
 // hanko.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]
 // [--test-move dx dy] [--test-delete] [--test-text x y text] [--test-date x y]
-// [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-save-stamp] [--save-as out.pdf]
+// [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-resize handle dx dy]
+// [--test-save-stamp] [--save-as out.pdf]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a person.
 static void read_command_line()
 {
@@ -1191,6 +1207,9 @@ static void read_command_line()
     // --test-text/--test-date/--test-line/--test-stamp in order: the option, then its values.
     std::vector<std::vector<std::string>> places;
     bool save_stamp = false;
+    Handle resize_handle = Handle::NONE;
+    double resize_x = 0.0;
+    double resize_y = 0.0;
     std::string save_as;
     for (int i = 1; i < count; i++)
     {
@@ -1216,6 +1235,30 @@ static void read_command_line()
             move_x = atof(x.c_str());
             move_y = atof(y.c_str());
             i += 2;
+            continue;
+        }
+        if (argument == "--test-resize" && i + 3 < count)
+        {
+            std::string name;
+            std::string x;
+            std::string y;
+            utf8_from_wide(arguments[i + 1], name);
+            utf8_from_wide(arguments[i + 2], x);
+            utf8_from_wide(arguments[i + 3], y);
+            for (const HandleName& handle : HANDLE_NAMES)
+            {
+                if (name == handle.name)
+                {
+                    resize_handle = handle.handle;
+                }
+            }
+            if (resize_handle == Handle::NONE)
+            {
+                log_error("test: unknown handle \"%s\" for --test-resize", name.c_str());
+            }
+            resize_x = atof(x.c_str());
+            resize_y = atof(y.c_str());
+            i += 3;
             continue;
         }
         if (argument == "--test-delete")
@@ -1353,6 +1396,11 @@ static void read_command_line()
         {
             editor_place_stamp(*tab, gui.tools, (int)numbers[0] - 1, 0, numbers[1], numbers[2]);
         }
+    }
+    if (resize_handle != Handle::NONE &&
+        !editor_resize_selection(*tab, gui.tools, resize_handle, resize_x, resize_y))
+    {
+        log_error("test: the selection has no such handle to resize with");
     }
     if (save_stamp && editor_save_selection_as_stamp(*tab, gui.tools))
     {

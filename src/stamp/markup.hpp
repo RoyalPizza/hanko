@@ -46,8 +46,9 @@ struct Markup
     std::vector<std::vector<Point>> strokes;
 };
 
-// A change to a markup that was already in the file: moved by (move_x, move_y) display points,
-// or deleted. Only markups stored as their own object (number > 0) can be changed.
+// A change to a markup that was already in the file, or its deletion. Only markups stored as
+// their own object (number > 0) can be changed. In display points, a point p of the markup
+// goes to (p - box) * scale + box + move: scaled about the corner (box_x, box_y), then moved.
 struct MarkupChange
 {
     int number = 0;
@@ -56,7 +57,14 @@ struct MarkupChange
     bool deleted = false;
     double move_x = 0.0;
     double move_y = 0.0;
+    double box_x = 0.0;
+    double box_y = 0.0;
+    double scale_x = 1.0;
+    double scale_y = 1.0;
 };
+
+// True if the change moves or scales the markup.
+bool markup_change_moves(const MarkupChange& change);
 
 // The font text markups are measured and drawn with: Helvetica (Arial on Windows).
 bool markup_load_font(FontFiles& files, PdfFont& font);
@@ -67,6 +75,12 @@ void markup_fit_text(Markup& markup, const PdfFont& font);
 // Sets an ink or line markup's box to the bounds of its strokes (plus half the line width),
 // moving the strokes so the box starts at (x, y).
 void markup_fit_strokes(Markup& markup);
+
+// Scales a markup about the display point (origin_x, origin_y): text by its font size (scale_y;
+// text is only scaled uniformly), ink and lines by their stroke points (the pen width stays).
+// Its box is fitted again; text needs the font for that.
+void markup_scale(Markup& markup, const PdfFont& font, double origin_x, double origin_y,
+                  double scale_x, double scale_y);
 
 // Draws the markup as it will look once saved, into a transparent bitmap covering its box at
 // pixels_per_point. area is where that bitmap goes, in display pixels (display points times
@@ -80,8 +94,8 @@ bool markup_from_annotation(PdfDocument& document, size_t page_index, const PdfO
                             Markup& markup);
 
 // Writes new markups and changes to existing ones as one incremental update (the whole new
-// file in out). A moved markup gets /M set to changed_at. Logs and returns false if it can't,
-// e.g. a page's /Annots can't be read.
+// file in out). A moved or scaled markup gets /M set to changed_at. Logs and returns false if it
+// can't, e.g. a page's /Annots can't be read.
 bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
                   const std::vector<MarkupChange>& changes, time_t changed_at,
                   std::vector<uint8_t>& out);

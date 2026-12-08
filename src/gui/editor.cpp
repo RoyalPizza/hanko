@@ -27,10 +27,22 @@ constexpr float TYPING_WIDTH = 260.0f;
 constexpr float GHOST_ALPHA = 0.6f;
 constexpr float PROPERTIES_WIDTH = 360.0f;
 constexpr float PROPERTIES_MARGIN = 40.0f;
+constexpr float HANDLE_SIZE = 7.0f;       // pixels, at 100% display scale
+constexpr float HANDLE_HIT_MARGIN = 2.0f; // pixels around a handle that still count as on it
+constexpr ImU32 HANDLE_FILL = IM_COL32(255, 255, 255, 255);
+constexpr double MIN_RESIZE_SIZE = 4.0;   // display points: a box isn't resized smaller than this
+constexpr float SMALL_BOX_HANDLES = 4.0f; // a box smaller than this many handle reaches is small
 
 // Annotation kinds that aren't markups a user places: links, form fields, popup notes. They
 // are still drawn (the page is rendered without annotations), but can't be selected.
 constexpr const char* NOT_MARKUPS[] = { "Link", "Widget", "Popup" };
+
+// A handle of the selection and where it is on screen.
+struct HandleSpot
+{
+    Handle handle = Handle::NONE;
+    ImVec2 position;
+};
 
 static void load_markups(DocumentTab& tab);
 static void add_new_markup(DocumentTab& tab, const Markup& markup);
@@ -39,16 +51,27 @@ static void draw_tool_feedback(DocumentTab& tab, Tools& tools);
 static void finish_typing(DocumentTab& tab, Tools& tools);
 static Markup new_markup(const Tools& tools, MarkupKind kind, const char* subject,
                          size_t page_index);
-static bool selection_as_markups(DocumentTab& tab, std::vector<Markup>& markups);
+static bool selection_as_markups(DocumentTab& tab, const PdfFont& font,
+                                 std::vector<Markup>& markups);
 static void free_markup_textures(DocumentTab& tab);
 static void update_markup_texture(DocumentTab& tab, EditorMarkup& markup, Tools& tools,
                                   ID3D11Device* device, int& renders_left);
 static void markup_screen_rect(const DocumentTab& tab, const EditorMarkup& markup, ImVec2& min,
                                ImVec2& max);
 static int markup_under_mouse(const DocumentTab& tab);
-static void handle_mouse(DocumentTab& tab, int hovered);
+static bool selection_box(const DocumentTab& tab, size_t& page, double box[4], bool& has_text,
+                          int& single_new_line);
+static void selection_handles(const DocumentTab& tab, std::vector<HandleSpot>& spots);
+static Handle handle_under_mouse(const DocumentTab& tab);
+static bool handle_point(const DocumentTab& tab, Handle handle, double& x, double& y);
+static void begin_resize(DocumentTab& tab, Handle handle);
+static void apply_resize(DocumentTab& tab, Tools& tools, double x, double y);
+static void set_new_markup_shape(EditorMarkup& entry, const Markup& shape);
+static ImGuiMouseCursor handle_cursor(Handle handle);
+static void handle_mouse(DocumentTab& tab, Tools& tools, int hovered);
 static void handle_keys(DocumentTab& tab);
 static void draw_markups(DocumentTab& tab, Tools& tools, ID3D11Device* device, int hovered);
+static void draw_handles(DocumentTab& tab);
 static void draw_context_menu(DocumentTab& tab, Tools& tools);
 static void clear_selection(DocumentTab& tab);
 static bool any_selected_editable(const DocumentTab& tab);
@@ -67,6 +90,8 @@ bool editor_open(DocumentTab& tab, const std::string& path)
     tab.viewer = std::move(viewer);
     tab.dirty = false;
     tab.drag_armed = false;
+    tab.resize_handle = Handle::NONE;
+    tab.resize_start.clear();
     tab.typing = false;
     tab.typing_text[0] = '\0';
     tab.drawing = false;
@@ -82,6 +107,8 @@ void editor_close(DocumentTab& tab)
     viewer_close(tab.viewer);
     tab.dirty = false;
     tab.drag_armed = false;
+    tab.resize_handle = Handle::NONE;
+    tab.resize_start.clear();
 }
 
 std::string editor_title(const DocumentTab& tab)
@@ -111,7 +138,7 @@ void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device)
     int hovered = tools.tool == Tool::SELECT ? markup_under_mouse(tab) : -1;
     if (tools.tool == Tool::SELECT)
     {
-        handle_mouse(tab, hovered);
+        handle_mouse(tab, tools, hovered);
     }
     else
     {
@@ -128,6 +155,10 @@ void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device)
     }
     handle_keys(tab);
     draw_markups(tab, tools, device, hovered);
+    if (tools.tool == Tool::SELECT)
+    {
+        draw_handles(tab);
+    }
     draw_tool_feedback(tab, tools);
     draw_context_menu(tab, tools);
     viewer_end(tab.viewer);
@@ -147,6 +178,21 @@ void editor_delete_selected(DocumentTab& tab)
     }
 }
 
+bool editor_resize_selection(DocumentTab& tab, Tools& tools, Handle handle, double dx, double dy)
+{
+    double x = 0.0;
+    double y = 0.0;
+    if (!handle_point(tab, handle, x, y))
+    {
+        return false;
+    }
+    begin_resize(tab, handle);
+    apply_resize(tab, tools, x + dx, y + dy);
+    tab.resize_handle = Handle::NONE;
+    tab.resize_start.clear();
+    return true;
+}
+
 bool editor_save(DocumentTab& tab, const std::string& path)
 {
     std::vector<MarkupChange> changes;
@@ -155,6 +201,7 @@ bool editor_save(DocumentTab& tab, const std::string& path)
     for (const EditorMarkup& markup : tab.markups)
     {
         bool moved = markup.move_x != 0.0 || markup.move_y != 0.0;
+        bool scaled = markup.scale_x != 1.0 || markup.scale_y != 1.0;
         if (markup.is_new)
         {
             if (!markup.deleted)
@@ -170,7 +217,7 @@ bool editor_save(DocumentTab& tab, const std::string& path)
             }
             continue;
         }
-        if (markup.number <= 0 || (!markup.deleted && !moved))
+        if (markup.number <= 0 || (!markup.deleted && !moved && !scaled))
         {
             continue;
         }
@@ -181,6 +228,10 @@ bool editor_save(DocumentTab& tab, const std::string& path)
         change.deleted = markup.deleted;
         change.move_x = markup.move_x;
         change.move_y = markup.move_y;
+        change.box_x = markup.x;
+        change.box_y = markup.y;
+        change.scale_x = markup.scale_x;
+        change.scale_y = markup.scale_y;
         changes.push_back(change);
     }
 
@@ -410,7 +461,7 @@ static void update_markup_texture(DocumentTab& tab, EditorMarkup& markup, Tools&
     }
 }
 
-// The markup's box on screen, including any unsaved move.
+// The markup's box on screen, including any unsaved move and scale.
 static void markup_screen_rect(const DocumentTab& tab, const EditorMarkup& markup, ImVec2& min,
                                ImVec2& max)
 {
@@ -421,7 +472,8 @@ static void markup_screen_rect(const DocumentTab& tab, const EditorMarkup& marku
     float scale = (float)viewer_pixels_per_point(viewer);
     min = { corner_x + (float)(markup.x + markup.move_x) * scale,
             corner_y + (float)(markup.y + markup.move_y) * scale };
-    max = { min.x + (float)markup.width * scale, min.y + (float)markup.height * scale };
+    max = { min.x + (float)(markup.width * markup.scale_x) * scale,
+            min.y + (float)(markup.height * markup.scale_y) * scale };
 }
 
 // The topmost markup under the mouse (later markups are drawn on top), or -1.
@@ -453,14 +505,387 @@ static int markup_under_mouse(const DocumentTab& tab)
     return -1;
 }
 
-// Left click selects (Ctrl adds or removes), left drag moves editable selected markups, right
-// click opens the context menu.
-static void handle_mouse(DocumentTab& tab, int hovered)
+// The box around the selection in display points, if every selected markup is editable and
+// on the same page. has_text: the selection holds text (it is then only scaled uniformly).
+// single_new_line: the index of the selection's only markup if it is a new line, else -1.
+static bool selection_box(const DocumentTab& tab, size_t& page, double box[4], bool& has_text,
+                          int& single_new_line)
+{
+    int count = 0;
+    has_text = false;
+    single_new_line = -1;
+    for (size_t i = 0; i < tab.markups.size(); i++)
+    {
+        const EditorMarkup& markup = tab.markups[i];
+        if (!markup.selected || markup.deleted)
+        {
+            continue;
+        }
+        if (!editor_markup_editable(tab, markup) || (count > 0 && markup.page_index != page))
+        {
+            return false;
+        }
+        double x0 = markup.x + markup.move_x;
+        double y0 = markup.y + markup.move_y;
+        double x1 = x0 + markup.width * markup.scale_x;
+        double y1 = y0 + markup.height * markup.scale_y;
+        if (count == 0)
+        {
+            page = markup.page_index;
+            box[0] = x0;
+            box[1] = y0;
+            box[2] = x1;
+            box[3] = y1;
+        }
+        box[0] = std::fmin(box[0], x0);
+        box[1] = std::fmin(box[1], y0);
+        box[2] = std::fmax(box[2], x1);
+        box[3] = std::fmax(box[3], y1);
+        has_text = has_text || markup.kind == "FreeText";
+        bool new_line = markup.is_new && markup.markup.kind == MarkupKind::LINE &&
+                        !markup.markup.strokes.empty() && markup.markup.strokes[0].size() >= 2;
+        single_new_line = count == 0 && new_line ? (int)i : -1;
+        count++;
+    }
+    return count > 0 && box[2] > box[0] && box[3] > box[1];
+}
+
+// The selection's handles on screen: a new line alone has one at each end; otherwise the box
+// has one at each corner and, without text, one in the middle of each edge.
+static void selection_handles(const DocumentTab& tab, std::vector<HandleSpot>& spots)
+{
+    spots.clear();
+    size_t page = 0;
+    double box[4] = {};
+    bool has_text = false;
+    int line = -1;
+    if (!selection_box(tab, page, box, has_text, line) || !viewer_page_visible(tab.viewer, page))
+    {
+        return;
+    }
+
+    float corner_x = 0.0f;
+    float corner_y = 0.0f;
+    viewer_page_corner(tab.viewer, page, corner_x, corner_y);
+    float scale = (float)viewer_pixels_per_point(tab.viewer);
+    if (line >= 0)
+    {
+        const EditorMarkup& markup = tab.markups[(size_t)line];
+        const std::vector<Point>& stroke = markup.markup.strokes[0];
+        Handle ends[2] = { Handle::LINE_START, Handle::LINE_END };
+        for (size_t i = 0; i < 2 && i < stroke.size(); i++)
+        {
+            ImVec2 position(corner_x + (float)(markup.x + markup.move_x + stroke[i].x) * scale,
+                            corner_y + (float)(markup.y + markup.move_y + stroke[i].y) * scale);
+            spots.push_back({ ends[i], position });
+        }
+        return;
+    }
+
+    // On the outline drawn around the selection, OUTLINE_GAP outside the box.
+    float x0 = corner_x + (float)box[0] * scale - OUTLINE_GAP;
+    float y0 = corner_y + (float)box[1] * scale - OUTLINE_GAP;
+    float x1 = corner_x + (float)box[2] * scale + OUTLINE_GAP;
+    float y1 = corner_y + (float)box[3] * scale + OUTLINE_GAP;
+    float middle_x = (x0 + x1) / 2.0f;
+    float middle_y = (y0 + y1) / 2.0f;
+    spots.push_back({ Handle::TOP_LEFT, ImVec2(x0, y0) });
+    spots.push_back({ Handle::TOP_RIGHT, ImVec2(x1, y0) });
+    spots.push_back({ Handle::BOTTOM_RIGHT, ImVec2(x1, y1) });
+    spots.push_back({ Handle::BOTTOM_LEFT, ImVec2(x0, y1) });
+    if (!has_text)
+    {
+        spots.push_back({ Handle::TOP, ImVec2(middle_x, y0) });
+        spots.push_back({ Handle::RIGHT, ImVec2(x1, middle_y) });
+        spots.push_back({ Handle::BOTTOM, ImVec2(middle_x, y1) });
+        spots.push_back({ Handle::LEFT, ImVec2(x0, middle_y) });
+    }
+}
+
+static Handle handle_under_mouse(const DocumentTab& tab)
+{
+    if (!viewer_mouse_in_pages(tab.viewer))
+    {
+        return Handle::NONE;
+    }
+    std::vector<HandleSpot> spots;
+    selection_handles(tab, spots);
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    float reach = HANDLE_SIZE * (float)tab.viewer.dpi_scale / 2.0f + HANDLE_HIT_MARGIN;
+
+    // Inside a box only a few handles big, the mouse moves the selection; its handles are then
+    // reached from outside the box.
+    if (spots.size() >= 4)
+    {
+        ImVec2 min(spots[0].position.x + OUTLINE_GAP, spots[0].position.y + OUTLINE_GAP);
+        ImVec2 max(spots[2].position.x - OUTLINE_GAP, spots[2].position.y - OUTLINE_GAP);
+        bool inside = mouse.x > min.x && mouse.x < max.x && mouse.y > min.y && mouse.y < max.y;
+        bool tiny_box =
+            max.x - min.x < SMALL_BOX_HANDLES * reach || max.y - min.y < SMALL_BOX_HANDLES * reach;
+        if (inside && tiny_box)
+        {
+            return Handle::NONE;
+        }
+    }
+    for (const HandleSpot& spot : spots)
+    {
+        if (std::fabs(mouse.x - spot.position.x) <= reach &&
+            std::fabs(mouse.y - spot.position.y) <= reach)
+        {
+            return spot.handle;
+        }
+    }
+    return Handle::NONE;
+}
+
+// Where the handle is on the selection's box (or line), in display points. Returns false for a
+// handle the selection doesn't have.
+static bool handle_point(const DocumentTab& tab, Handle handle, double& x, double& y)
+{
+    size_t page = 0;
+    double box[4] = {};
+    bool has_text = false;
+    int line = -1;
+    if (!selection_box(tab, page, box, has_text, line))
+    {
+        return false;
+    }
+    bool line_end = handle == Handle::LINE_START || handle == Handle::LINE_END;
+    bool edge = handle == Handle::TOP || handle == Handle::RIGHT || handle == Handle::BOTTOM ||
+                handle == Handle::LEFT;
+    if (handle == Handle::NONE || line_end != (line >= 0) || (edge && has_text))
+    {
+        return false;
+    }
+    if (line_end)
+    {
+        const EditorMarkup& markup = tab.markups[(size_t)line];
+        Point end = markup.markup.strokes[0][handle == Handle::LINE_START ? 0 : 1];
+        x = markup.x + markup.move_x + end.x;
+        y = markup.y + markup.move_y + end.y;
+        return true;
+    }
+    x = handle == Handle::TOP_LEFT || handle == Handle::LEFT || handle == Handle::BOTTOM_LEFT
+            ? box[0]
+            : (handle == Handle::TOP || handle == Handle::BOTTOM ? (box[0] + box[2]) / 2.0
+                                                                 : box[2]);
+    y = handle == Handle::TOP_LEFT || handle == Handle::TOP || handle == Handle::TOP_RIGHT
+            ? box[1]
+            : (handle == Handle::LEFT || handle == Handle::RIGHT ? (box[1] + box[3]) / 2.0
+                                                                 : box[3]);
+    return true;
+}
+
+// Remembers the selection as it is, so each frame of the drag scales from the same start.
+static void begin_resize(DocumentTab& tab, Handle handle)
+{
+    bool has_text = false;
+    int line = -1;
+    tab.resize_start.clear();
+    tab.resize_handle = Handle::NONE;
+    if (!selection_box(tab, tab.resize_page, tab.resize_box, has_text, line))
+    {
+        return;
+    }
+    tab.resize_handle = handle;
+    for (size_t i = 0; i < tab.markups.size(); i++)
+    {
+        const EditorMarkup& markup = tab.markups[i];
+        if (!markup.selected || markup.deleted)
+        {
+            continue;
+        }
+        ResizeStart start;
+        start.index = i;
+        start.markup = markup.markup;
+        start.markup.x = markup.x + markup.move_x;
+        start.markup.y = markup.y + markup.move_y;
+        start.move_x = markup.move_x;
+        start.move_y = markup.move_y;
+        start.scale_x = markup.scale_x;
+        start.scale_y = markup.scale_y;
+        tab.resize_start.push_back(start);
+    }
+}
+
+// Scales the selection from its start as if the handle were at the display point (x, y).
+static void apply_resize(DocumentTab& tab, Tools& tools, double x, double y)
+{
+    const double* box = tab.resize_box;
+    double width = box[2] - box[0];
+    double height = box[3] - box[1];
+    double min_scale_x = std::fmin(1.0, MIN_RESIZE_SIZE / width);
+    double min_scale_y = std::fmin(1.0, MIN_RESIZE_SIZE / height);
+    double origin_x = box[0];
+    double origin_y = box[1];
+    double scale_x = 1.0;
+    double scale_y = 1.0;
+
+    // Corners scale uniformly about the opposite corner: the mouse projected onto the diagonal.
+    double anchor_x = box[0];
+    double anchor_y = box[1];
+    double dragged_x = box[2];
+    double dragged_y = box[3];
+    bool corner = false;
+    switch (tab.resize_handle)
+    {
+        case Handle::NONE:
+            return;
+
+        case Handle::TOP_LEFT:
+            anchor_x = box[2];
+            anchor_y = box[3];
+            dragged_x = box[0];
+            dragged_y = box[1];
+            corner = true;
+            break;
+
+        case Handle::TOP_RIGHT:
+            anchor_x = box[0];
+            anchor_y = box[3];
+            dragged_x = box[2];
+            dragged_y = box[1];
+            corner = true;
+            break;
+
+        case Handle::BOTTOM_RIGHT:
+            corner = true;
+            break;
+
+        case Handle::BOTTOM_LEFT:
+            anchor_x = box[2];
+            anchor_y = box[1];
+            dragged_x = box[0];
+            dragged_y = box[3];
+            corner = true;
+            break;
+
+        case Handle::TOP:
+            origin_y = box[3];
+            scale_y = std::fmax(min_scale_y, (box[3] - y) / height);
+            break;
+
+        case Handle::RIGHT:
+            scale_x = std::fmax(min_scale_x, (x - box[0]) / width);
+            break;
+
+        case Handle::BOTTOM:
+            scale_y = std::fmax(min_scale_y, (y - box[1]) / height);
+            break;
+
+        case Handle::LEFT:
+            origin_x = box[2];
+            scale_x = std::fmax(min_scale_x, (box[2] - x) / width);
+            break;
+
+        case Handle::LINE_START:
+        case Handle::LINE_END:
+        {
+            // A new line alone: the dragged end follows the mouse.
+            const ResizeStart& start = tab.resize_start[0];
+            Markup shape = start.markup;
+            std::vector<Point>& stroke = shape.strokes[0];
+            for (Point& p : stroke)
+            {
+                p.x += shape.x;
+                p.y += shape.y;
+            }
+            stroke[tab.resize_handle == Handle::LINE_START ? 0 : 1] = { x, y };
+            shape.x = 0.0;
+            shape.y = 0.0;
+            markup_fit_strokes(shape);
+            shape.x -= start.move_x;
+            shape.y -= start.move_y;
+            set_new_markup_shape(tab.markups[start.index], shape);
+            tab.dirty = true;
+            return;
+        }
+    }
+    if (corner)
+    {
+        double dx = dragged_x - anchor_x;
+        double dy = dragged_y - anchor_y;
+        double scale = ((x - anchor_x) * dx + (y - anchor_y) * dy) / (dx * dx + dy * dy);
+        scale = std::fmax(scale, std::fmax(min_scale_x, min_scale_y));
+        origin_x = anchor_x;
+        origin_y = anchor_y;
+        scale_x = scale;
+        scale_y = scale;
+    }
+
+    for (const ResizeStart& start : tab.resize_start)
+    {
+        EditorMarkup& markup = tab.markups[start.index];
+        if (markup.is_new)
+        {
+            Markup shape = start.markup;
+            markup_scale(shape, tools.font, origin_x, origin_y, scale_x, scale_y);
+            shape.x -= start.move_x;
+            shape.y -= start.move_y;
+            set_new_markup_shape(markup, shape);
+            continue;
+        }
+        // The box corner moves with the scale about the origin; the scale itself compounds.
+        markup.scale_x = start.scale_x * scale_x;
+        markup.scale_y = start.scale_y * scale_y;
+        markup.move_x = origin_x + (markup.x + start.move_x - origin_x) * scale_x - markup.x;
+        markup.move_y = origin_y + (markup.y + start.move_y - origin_y) * scale_y - markup.y;
+    }
+    tab.dirty = true;
+}
+
+// A new markup takes a changed shape (box before its move) and is drawn again.
+static void set_new_markup_shape(EditorMarkup& entry, const Markup& shape)
+{
+    entry.markup = shape;
+    entry.x = shape.x;
+    entry.y = shape.y;
+    entry.width = shape.width;
+    entry.height = shape.height;
+    entry.texture_dpi = 0.0;
+    entry.texture_failed = false;
+}
+
+static ImGuiMouseCursor handle_cursor(Handle handle)
+{
+    switch (handle)
+    {
+        case Handle::NONE:
+            return ImGuiMouseCursor_Arrow;
+        case Handle::TOP_LEFT:
+        case Handle::BOTTOM_RIGHT:
+            return ImGuiMouseCursor_ResizeNWSE;
+        case Handle::TOP_RIGHT:
+        case Handle::BOTTOM_LEFT:
+            return ImGuiMouseCursor_ResizeNESW;
+        case Handle::TOP:
+        case Handle::BOTTOM:
+            return ImGuiMouseCursor_ResizeNS;
+        case Handle::LEFT:
+        case Handle::RIGHT:
+            return ImGuiMouseCursor_ResizeEW;
+        case Handle::LINE_START:
+        case Handle::LINE_END:
+            return ImGuiMouseCursor_ResizeAll;
+    }
+    return ImGuiMouseCursor_Arrow;
+}
+
+// Left click selects (Ctrl adds or removes), left drag on a handle resizes the selection, left
+// drag on a selected editable markup moves the selection, right click opens the context menu.
+static void handle_mouse(DocumentTab& tab, Tools& tools, int hovered)
 {
     ImGuiIO& io = ImGui::GetIO();
     bool in_pages = viewer_mouse_in_pages(tab.viewer) && !ImGui::IsAnyItemActive();
+    // Ctrl+click changes the selection, even on a handle.
+    Handle handle = in_pages && !io.KeyCtrl ? handle_under_mouse(tab) : Handle::NONE;
 
-    if (in_pages && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    if (handle != Handle::NONE && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        handle_point(tab, handle, tab.resize_from_x, tab.resize_from_y))
+    {
+        begin_resize(tab, handle);
+    }
+    else if (in_pages && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
     {
         if (hovered < 0)
         {
@@ -484,6 +909,24 @@ static void handle_mouse(DocumentTab& tab, int hovered)
             tab.drag_armed = markup.selected && any_selected_editable(tab);
             tab.drag_done_x = 0.0f;
             tab.drag_done_y = 0.0f;
+        }
+    }
+
+    // Like a move, a resize starts past the drag threshold, so clicking a handle changes
+    // nothing. The handle follows the mouse's movement, wherever on the handle it was grabbed.
+    if (tab.resize_handle != Handle::NONE)
+    {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        {
+            tab.resize_handle = Handle::NONE;
+            tab.resize_start.clear();
+        }
+        else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+        {
+            ImVec2 total = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+            double scale = viewer_pixels_per_point(tab.viewer);
+            apply_resize(tab, tools, tab.resize_from_x + total.x / scale,
+                         tab.resize_from_y + total.y / scale);
         }
     }
 
@@ -525,6 +968,26 @@ static void handle_mouse(DocumentTab& tab, int hovered)
             markup.selected = true;
         }
         ImGui::OpenPopup(CONTEXT_MENU);
+    }
+
+    // The cursor shows what a left drag would do. The viewer shows its own while panning.
+    if (tab.viewer.panning)
+    {
+        return;
+    }
+    bool over_movable = hovered >= 0 && tab.markups[(size_t)hovered].selected &&
+                        editor_markup_editable(tab, tab.markups[(size_t)hovered]);
+    if (tab.resize_handle != Handle::NONE)
+    {
+        ImGui::SetMouseCursor(handle_cursor(tab.resize_handle));
+    }
+    else if (handle != Handle::NONE)
+    {
+        ImGui::SetMouseCursor(handle_cursor(handle));
+    }
+    else if ((tab.drag_armed && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) || over_movable)
+    {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     }
 }
 
@@ -585,12 +1048,21 @@ static void draw_markups(DocumentTab& tab, Tools& tools, ID3D11Device* device, i
                 offset_x += (float)markup.x * scale;
                 offset_y += (float)markup.y * scale;
             }
-            ImTextureID id = (ImTextureID)(intptr_t)markup.texture.view;
-            draw->AddImage(id,
-                           ImVec2(corner_x + (float)markup.texture_area.x0 * factor + offset_x,
-                                  corner_y + (float)markup.texture_area.y0 * factor + offset_y),
-                           ImVec2(corner_x + (float)markup.texture_area.x1 * factor + offset_x,
-                                  corner_y + (float)markup.texture_area.y1 * factor + offset_y));
+            ImVec2 min(corner_x + (float)markup.texture_area.x0 * factor,
+                       corner_y + (float)markup.texture_area.y0 * factor);
+            ImVec2 max(corner_x + (float)markup.texture_area.x1 * factor,
+                       corner_y + (float)markup.texture_area.y1 * factor);
+            // A scaled existing markup: its appearance stretched about its box's corner, as
+            // viewers fit it to the new /Rect.
+            float box_x = corner_x + (float)markup.x * scale;
+            float box_y = corner_y + (float)markup.y * scale;
+            float scale_x = (float)markup.scale_x;
+            float scale_y = (float)markup.scale_y;
+            min = { box_x + (min.x - box_x) * scale_x + offset_x,
+                    box_y + (min.y - box_y) * scale_y + offset_y };
+            max = { box_x + (max.x - box_x) * scale_x + offset_x,
+                    box_y + (max.y - box_y) * scale_y + offset_y };
+            draw->AddImage((ImTextureID)(intptr_t)markup.texture.view, min, max);
         }
 
         if (markup.selected || (int)i == hovered)
@@ -614,6 +1086,39 @@ static void draw_markups(DocumentTab& tab, Tools& tools, ID3D11Device* device, i
     }
 }
 
+// Small squares on the selection's handles, and an outline around a selection of several.
+static void draw_handles(DocumentTab& tab)
+{
+    std::vector<HandleSpot> spots;
+    selection_handles(tab, spots);
+    if (spots.empty())
+    {
+        return;
+    }
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (spots.size() >= 4)
+    {
+        int count = 0;
+        for (const EditorMarkup& markup : tab.markups)
+        {
+            count += markup.selected && !markup.deleted ? 1 : 0;
+        }
+        if (count > 1)
+        {
+            draw->AddRect(spots[0].position, spots[2].position, SELECTED_COLOR);
+        }
+    }
+    float half = HANDLE_SIZE * (float)tab.viewer.dpi_scale / 2.0f;
+    for (const HandleSpot& spot : spots)
+    {
+        ImVec2 min(spot.position.x - half, spot.position.y - half);
+        ImVec2 max(spot.position.x + half, spot.position.y + half);
+        draw->AddRectFilled(min, max, HANDLE_FILL);
+        draw->AddRect(min, max, SELECTED_COLOR);
+    }
+}
+
 static void draw_context_menu(DocumentTab& tab, Tools& tools)
 {
     if (!ImGui::BeginPopup(CONTEXT_MENU))
@@ -622,7 +1127,7 @@ static void draw_context_menu(DocumentTab& tab, Tools& tools)
     }
 
     std::vector<Markup> usable;
-    bool can_save_stamp = selection_as_markups(tab, usable);
+    bool can_save_stamp = selection_as_markups(tab, tools.font, usable);
     if (ImGui::MenuItem("Save as stamp...", nullptr, false, can_save_stamp))
     {
         tools_save_as_stamp(tools, usable);
@@ -926,8 +1431,10 @@ static void finish_typing(DocumentTab& tab, Tools& tools)
 }
 
 // The selection as markups for a stamp: new ones as they are, existing ones read back from
-// the file (text, ink, lines; other kinds are skipped). Returns false if nothing could be used.
-static bool selection_as_markups(DocumentTab& tab, std::vector<Markup>& markups)
+// the file (text, ink, lines; other kinds are skipped) with their unsaved scale. Returns false
+// if nothing could be used.
+static bool selection_as_markups(DocumentTab& tab, const PdfFont& font,
+                                 std::vector<Markup>& markups)
 {
     markups.clear();
     for (const EditorMarkup& entry : tab.markups)
@@ -948,6 +1455,10 @@ static bool selection_as_markups(DocumentTab& tab, std::vector<Markup>& markups)
                                          markup))
         {
             continue;
+        }
+        else if (entry.scale_x != 1.0 || entry.scale_y != 1.0)
+        {
+            markup_scale(markup, font, entry.x, entry.y, entry.scale_x, entry.scale_y);
         }
         markup.x += entry.move_x;
         markup.y += entry.move_y;
@@ -1017,7 +1528,7 @@ void editor_place_stamp(DocumentTab& tab, Tools& tools, int stamp_index, size_t 
 bool editor_save_selection_as_stamp(DocumentTab& tab, Tools& tools)
 {
     std::vector<Markup> markups;
-    if (!selection_as_markups(tab, markups))
+    if (!selection_as_markups(tab, tools.font, markups))
     {
         return false;
     }

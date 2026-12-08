@@ -10,6 +10,7 @@
 #include "render/stroke.hpp"
 #include "utf8.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -45,9 +46,17 @@ static void build_strokes(const Markup& markup, const Matrix& to_page, PdfUpdate
 static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
                                     const std::vector<int>& added, const std::vector<int>& removed,
                                     PdfUpdate& update);
-static bool move_existing(PdfDocument& document, const MarkupChange& change,
-                          const std::string& changed_date, PdfUpdate& update);
-static void shift_pairs(PdfObject& array, double dx, double dy);
+static bool change_existing(PdfDocument& document, const MarkupChange& change,
+                            const std::string& changed_date, PdfUpdate& update);
+static void transform_pairs(PdfObject& array, const Matrix& m);
+static void normalize_rect(PdfObject& rect);
+static std::string scale_font_size(const std::string& appearance, double factor);
+
+bool markup_change_moves(const MarkupChange& change)
+{
+    return change.move_x != 0.0 || change.move_y != 0.0 || change.scale_x != 1.0 ||
+           change.scale_y != 1.0;
+}
 
 bool markup_load_font(FontFiles& files, PdfFont& font)
 {
@@ -100,6 +109,32 @@ void markup_fit_strokes(Markup& markup)
     markup.y += shift_y;
     markup.width = max_x - min_x + markup.line_width;
     markup.height = max_y - min_y + markup.line_width;
+}
+
+void markup_scale(Markup& markup, const PdfFont& font, double origin_x, double origin_y,
+                  double scale_x, double scale_y)
+{
+    if (markup.kind == MarkupKind::TEXT)
+    {
+        markup.x = origin_x + (markup.x - origin_x) * scale_y;
+        markup.y = origin_y + (markup.y - origin_y) * scale_y;
+        markup.font_size *= scale_y;
+        markup_fit_text(markup, font);
+        return;
+    }
+
+    // Stroke points are relative to the box; scale them in display points, then fit the box.
+    for (std::vector<Point>& stroke : markup.strokes)
+    {
+        for (Point& p : stroke)
+        {
+            p.x = origin_x + (markup.x + p.x - origin_x) * scale_x;
+            p.y = origin_y + (markup.y + p.y - origin_y) * scale_y;
+        }
+    }
+    markup.x = 0.0;
+    markup.y = 0.0;
+    markup_fit_strokes(markup);
 }
 
 void markup_draw(const Markup& markup, PdfFont& font, double pixels_per_point, Bitmap& bitmap,
@@ -382,9 +417,9 @@ bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
             removed[change.page_index].push_back(change.number);
             continue;
         }
-        if (change.move_x != 0.0 || change.move_y != 0.0)
+        if (markup_change_moves(change))
         {
-            if (!move_existing(document, change, changed_date, update))
+            if (!change_existing(document, change, changed_date, update))
             {
                 return false;
             }
@@ -731,11 +766,11 @@ static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
     return true;
 }
 
-// Moves an existing markup: the display distance becomes a page-space distance (through the
-// page's rotation and scale), added to /Rect and to every key holding page coordinates. The
-// appearance stream maps to /Rect, so it moves along unchanged.
-static bool move_existing(PdfDocument& document, const MarkupChange& change,
-                          const std::string& changed_date, PdfUpdate& update)
+// Moves and scales an existing markup: the change in display points becomes a page-space
+// transform (through the page's rotation and scale), applied to /Rect and to every key holding
+// page coordinates. The appearance stream is fitted to /Rect (§12.5.5), so it follows unchanged.
+static bool change_existing(PdfDocument& document, const MarkupChange& change,
+                            const std::string& changed_date, PdfUpdate& update)
 {
     const PdfObject* existing = pdf_document_get(document, change.number);
     if (existing->type != PdfType::DICTIONARY)
@@ -744,60 +779,123 @@ static bool move_existing(PdfDocument& document, const MarkupChange& change,
         return false;
     }
 
+    Matrix to_display = pdf_render_page_matrix(document.pages[change.page_index], DISPLAY_DPI);
     Matrix to_page;
-    if (!matrix_invert(pdf_render_page_matrix(document.pages[change.page_index], DISPLAY_DPI),
-                       to_page))
+    if (!matrix_invert(to_display, to_page))
     {
         return false;
     }
-    double dx = to_page.a * change.move_x + to_page.c * change.move_y;
-    double dy = to_page.b * change.move_x + to_page.d * change.move_y;
+    // Display p -> (p - box) * scale + box + move.
+    Matrix in_display = matrix_multiply(
+        matrix_multiply(matrix_translate(-change.box_x, -change.box_y),
+                        matrix_scaling(change.scale_x, change.scale_y)),
+        matrix_translate(change.box_x + change.move_x, change.box_y + change.move_y));
+    Matrix transform = matrix_multiply(matrix_multiply(to_display, in_display), to_page);
 
-    PdfObject moved = *existing;
+    PdfObject changed = *existing;
     const char* flat_keys[] = { "Rect", "L", "Vertices", "QuadPoints", "CL" };
-    for (const char* key : flat_keys)
+    for (size_t i = 0; i < changed.keys.size(); i++)
     {
-        PdfObject* value = nullptr;
-        for (size_t i = 0; i < moved.keys.size(); i++)
+        PdfObject& value = changed.items[i];
+        if (value.type != PdfType::ARRAY)
         {
-            if (moved.keys[i] == key)
+            continue;
+        }
+        for (const char* key : flat_keys)
+        {
+            if (changed.keys[i] == key)
             {
-                value = &moved.items[i];
+                transform_pairs(value, transform);
             }
         }
-        if (value != nullptr && value->type == PdfType::ARRAY)
+        if (changed.keys[i] == "Rect")
         {
-            shift_pairs(*value, dx, dy);
+            normalize_rect(value);
         }
-    }
-    for (size_t i = 0; i < moved.keys.size(); i++)
-    {
-        if (moved.keys[i] == "InkList" && moved.items[i].type == PdfType::ARRAY)
+        if (changed.keys[i] == "InkList")
         {
-            for (PdfObject& stroke : moved.items[i].items)
+            for (PdfObject& stroke : value.items)
             {
                 if (stroke.type == PdfType::ARRAY)
                 {
-                    shift_pairs(stroke, dx, dy);
+                    transform_pairs(stroke, transform);
                 }
             }
         }
     }
 
-    pdf_dictionary_set(moved, "M", pdf_make_string(changed_date));
-    pdf_update_replace(update, change.number, change.generation, moved);
+    // Text is only scaled uniformly; its font size in /DA (§12.7.3.3) follows, so a viewer that
+    // draws the text again from /DA gets the same size as the stretched appearance.
+    const PdfObject* appearance = pdf_dictionary_get(changed, "DA");
+    if (change.scale_x == change.scale_y && change.scale_x != 1.0 && appearance != nullptr &&
+        appearance->type == PdfType::STRING)
+    {
+        pdf_dictionary_set(changed, "DA",
+                           pdf_make_string(scale_font_size(appearance->text, change.scale_x)));
+    }
+
+    pdf_dictionary_set(changed, "M", pdf_make_string(changed_date));
+    pdf_update_replace(update, change.number, change.generation, changed);
     return true;
 }
 
-// Adds (dx, dy) to an array of x y pairs. Non-numbers are left alone.
-static void shift_pairs(PdfObject& array, double dx, double dy)
+// Applies m to an array of x y pairs. Pairs that aren't two numbers are left alone.
+static void transform_pairs(PdfObject& array, const Matrix& m)
 {
-    for (size_t i = 0; i < array.items.size(); i++)
+    for (size_t i = 0; i + 1 < array.items.size(); i += 2)
     {
-        double value = 0.0;
-        if (pdf_get_number(&array.items[i], value))
+        Point p;
+        if (pdf_get_number(&array.items[i], p.x) && pdf_get_number(&array.items[i + 1], p.y))
         {
-            array.items[i] = pdf_make_real(value + (i % 2 == 0 ? dx : dy));
+            Point q = matrix_apply(m, p);
+            array.items[i] = pdf_make_real(q.x);
+            array.items[i + 1] = pdf_make_real(q.y);
         }
     }
+}
+
+// A rectangle as [left bottom right top] again (a flip or rotation can swap its corners).
+// §7.9.5.
+static void normalize_rect(PdfObject& rect)
+{
+    double values[4] = {};
+    for (size_t i = 0; i < 4; i++)
+    {
+        if (rect.items.size() != 4 || !pdf_get_number(&rect.items[i], values[i]))
+        {
+            return;
+        }
+    }
+    rect.items[0] = pdf_make_real(std::fmin(values[0], values[2]));
+    rect.items[1] = pdf_make_real(std::fmin(values[1], values[3]));
+    rect.items[2] = pdf_make_real(std::fmax(values[0], values[2]));
+    rect.items[3] = pdf_make_real(std::fmax(values[1], values[3]));
+}
+
+// The default appearance string with the size operand of its Tf operator multiplied by factor.
+// Left as it is if it has no "<size> Tf".
+static std::string scale_font_size(const std::string& appearance, double factor)
+{
+    size_t operator_at = appearance.find("Tf");
+    if (operator_at == std::string::npos)
+    {
+        return appearance;
+    }
+    size_t end = operator_at;
+    while (end > 0 && (appearance[end - 1] == ' ' || appearance[end - 1] == '\t'))
+    {
+        end--;
+    }
+    size_t start = end;
+    while (start > 0 && (isdigit((unsigned char)appearance[start - 1]) ||
+                         appearance[start - 1] == '.' || appearance[start - 1] == '-'))
+    {
+        start--;
+    }
+    if (start == end)
+    {
+        return appearance;
+    }
+    double size = atof(appearance.substr(start, end - start).c_str());
+    return appearance.substr(0, start) + number_text(size * factor) + appearance.substr(end);
 }

@@ -36,6 +36,10 @@ struct EditorMarkup
     double height = 0.0;
     double move_x = 0.0; // unsaved move, display points
     double move_y = 0.0;
+    // Unsaved scale of an existing markup, about its box's top-left corner (before the move).
+    // New markups are changed directly instead.
+    double scale_x = 1.0;
+    double scale_y = 1.0;
     bool deleted = false; // unsaved delete
     bool selected = false;
     bool selectable = true; // false for links, form fields and popups: drawn, not edited
@@ -44,6 +48,33 @@ struct EditorMarkup
     double texture_dpi = 0.0; // render resolution it was made at (zoom and monitor scale)
     IntRect texture_area;     // page pixels at texture_dpi
     bool texture_failed = false;
+};
+
+// The handles on the selection's box, and on a new line's two ends.
+enum class Handle
+{
+    NONE,
+    TOP_LEFT,
+    TOP,
+    TOP_RIGHT,
+    RIGHT,
+    BOTTOM_RIGHT,
+    BOTTOM,
+    BOTTOM_LEFT,
+    LEFT,
+    LINE_START,
+    LINE_END,
+};
+
+// A selected markup as it was when a resize started; the resize is applied to this each frame.
+struct ResizeStart
+{
+    size_t index = 0; // in DocumentTab::markups
+    Markup markup;    // new markups: with x and y on the page, including the move
+    double move_x = 0.0;
+    double move_y = 0.0;
+    double scale_x = 1.0;
+    double scale_y = 1.0;
 };
 
 struct DocumentTab
@@ -55,6 +86,15 @@ struct DocumentTab
     bool drag_armed = false;    // left button went down on a selected editable markup
     float drag_done_x = 0.0f;   // drag distance already applied, pixels
     float drag_done_y = 0.0f;
+
+    // Resizing the selection by one of its handles. The box is in display points on
+    // resize_page, as it was when the drag started.
+    Handle resize_handle = Handle::NONE;
+    size_t resize_page = 0;
+    double resize_box[4] = {};  // x0 y0 x1 y1
+    double resize_from_x = 0.0; // the handle's display point when the drag started
+    double resize_from_y = 0.0;
+    std::vector<ResizeStart> resize_start;
     bool show_properties = false;
     int id = 0; // unique per tab, for ImGui
 
@@ -110,6 +150,10 @@ bool editor_save_selection_as_stamp(DocumentTab& tab, Tools& tools);
 
 // Deletes the selected markups that may be edited.
 void editor_delete_selected(DocumentTab& tab);
+
+// Resizes the selection as if the handle were dragged by (dx, dy) display points. Returns false
+// if the selection has no such handle.
+bool editor_resize_selection(DocumentTab& tab, Tools& tools, Handle handle, double dx, double dy);
 
 // True if the markup may be moved or deleted.
 bool editor_markup_editable(const DocumentTab& tab, const EditorMarkup& markup);

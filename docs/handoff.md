@@ -7,7 +7,8 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- All milestones (0-6 and the move) done and committed; each reviewed (code-review skill) and fixed before commit.
+- Milestones 0-7 and the move done and committed; each reviewed (code-review skill) and fixed
+  before commit. History scrubbed of work-PDF details and pushed to origin (2026-12-08).
 - M4 (editor core): markups as their own clickable layer, select/move/delete, read-only toggle
   for existing markups (off by default), context menu, wheel zoom + middle pan, tabs with a `*`
   for unsaved changes, Save / Save As (one incremental update), properties window, idle sleep.
@@ -15,12 +16,16 @@ Last updated: 2026-12-08.
   sizes; stamps panel on the right (keys 1-9, preview, drag to reorder, rename, delete); stamp
   follows the mouse; Save as stamp from the context menu; Tools > Settings (author, date format).
   Settings and stamps in %APPDATA%\Hanko\hanko.ini / stamps.ini.
-- M6 (Windows integration): red seal icon (assets/hanko.ico) on both exes, the window and the
-  taskbar; version info (src/version.hpp, 0.6.0); manifest (asInvoker, Win10/11, PerMonitorV2,
+- M6 (Windows integration): red seal icon with a rubber stamp (assets/hanko.ico) on both exes,
+  the window and the taskbar; version info (src/version.hpp, 0.6.0); manifest (asInvoker, Win10/11, PerMonitorV2,
   long paths, common controls); the icon font is embedded in the viewer; Help > About.
-- Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner); the open
-  owner checks below.
-- Open owner checks: Foxit check of `annotate` (M1) and `render` (M2) output; try the viewer.
+- M7 (resize and cursors): handles on the selection (corners uniform, edges stretch, no edge
+  handles with text; a new line alone gets end handles); new text scales its font size, ink and
+  lines their points; existing markups get a transform of /Rect + geometry keys, /DA font size
+  for text, /M. Cursors: resize arrows, move arrow, hand while panning. `--test-resize`.
+- Next: the small task "tab names" in TASKS.md (shorten to ~24 chars + tooltip with the path).
+- Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
+  the viewer and its cursors; later review whether text should resize by font size (M7).
 - dev-standards cpp.md has an uncommitted edit (simple #define constants allowed) for the owner
   to review and commit.
 
@@ -94,8 +99,7 @@ Git repo on `main`, remote `origin` (GitHub). Clone with `--recursive` (ImGui su
 - Writer refuses files whose xref was rebuilt (damaged) for now.
 - Reference viewer for checking renders and edits: Foxit PDF Reader (installed).
 - The app is called **Hanko** (owner, 2026-12-08). The project moved to its GitHub repo
-  (github.com/RoyalPizza/hanko, public) at `D:
-oyal-git\hanko`, with its history. Executables:
+  (github.com/RoyalPizza/hanko, public) at `D:\royal-git\hanko`, with its history. Executables:
   `hanko.exe` (viewer) and `hanko-cli.exe` (command line). The old `D:\local-git\pdf` is no
   longer used.
 - Dear ImGui is a git submodule (owner's choice), not a vendored copy.

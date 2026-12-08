@@ -125,6 +125,22 @@ next. Milestones are described in `design.md`.
 - [x] Rename the executable to `hanko.exe` (build.bat, usage text, docs)
 - [x] Update paths in CLAUDE.md and docs; build and `test` pass in the new location
 
+## Milestone 7: Resize and cursors
+
+- [x] Writer: existing markups scaled (transform of /Rect and geometry keys, /M), with tests
+- [x] `markup_scale` for new markups (text font size, stroke points), with tests
+- [x] Handles on the selection; drag to resize (corners uniform, edges stretch, line ends)
+- [x] Cursors: resize arrows on handles, move arrow on selected markups, hand while panning
+- [x] GUI test option `--test-resize`; checked with the CLI
+- [ ] Owner: check a resized copy in Foxit, and the cursors
+- [ ] Owner review (later): text resizes by font size. Keep it, or switch to a text box that
+      wraps its text (like Foxit's Text Box)?
+
+## Small: tab names
+
+- [ ] Shorten long tab names (about 24 characters, then "…") so more tabs fit; full path in a
+      tooltip when hovering the tab
+
 ## Notes
 
 Things learned while doing the tasks above.
@@ -220,8 +236,9 @@ Things learned while doing the tasks above.
   from the repo root with `/I src`, so paths in the .rc files are from the root. The viewer's
   resources also hold the icon font (RCDATA), loaded with FontDataOwnedByAtlas = false.
 - M6: The manifest sets PerMonitorV2, so the ImGui_ImplWin32_EnableDpiAwareness call is gone.
-- M6: The icon is the red seal with 判 (han, "seal"), made with a throwaway PIL script (Yu Gothic
-  Bold) at 16-256 px; sizes under 32 px drop the inner ring and use a larger character.
+- M6: The icon is a red seal with a white rubber stamp (was 判 until the owner asked for a stamp,
+  2026-12-08), drawn with a throwaway PIL script at 16-256 px; sizes under 32 px drop the inner
+  ring and use a larger stamp.
 - M6: Version is in `src/version.hpp` (0.6.0); shown in `pdf help`, Help > About and the exe's
   file properties.
 - M6: Long paths (the manifest's longPathAware) meant dropping every MAX_PATH buffer: the exe
@@ -231,3 +248,22 @@ Things learned while doing the tasks above.
 - Move: the GitHub repo had a README commit; the old history was merged in with
   --allow-unrelated-histories, so every commit is kept. The viewer is `hanko.exe` and the command
   line `hanko-cli.exe` (like the invoice app's pair); the viewer logs to `bin\hanko.log`.
+
+- M7: Resizing an existing markup is a display-space transform (scale about its box corner,
+  then move) turned into a page-space matrix and applied to /Rect and the geometry keys, so it
+  works through /Rotate. Its texture is drawn stretched, as viewers fit /AP to the new /Rect.
+- M7: New markups are re-shaped from a snapshot taken when the drag starts, every frame, so
+  rounding doesn't build up. Text only scales uniformly (no edge handles when text is selected).
+- M7: GUI test option `--test-resize handle dx dy` (handles: top-left, top, top-right, right,
+  bottom-right, bottom, bottom-left, left, line-start, line-end); one per run. Checked: new text
+  10 pt to 17.3 pt, a line end moved, an existing FreeText on the rotated sample scaled 2.3x with
+  /M set and the original bytes kept.
+- M7: Cursors use ImGui's (the Win32 backend sets them): the pan cursor is the pointing hand,
+  as Windows has no grab-hand cursor.
+- M7 review fixes: a resize follows the mouse's movement from where the handle was grabbed (no
+  jump), small boxes are moved from inside and resized from outside, Ctrl+click on a handle
+  changes the selection, an existing text markup's /DA font size scales with it, line handles
+  need two points, unknown `--test-resize` handle names are logged.
+- M7: Not scaled on existing markups: /BS and /RD widths, Bluebeam's /DS and /RC font sizes.
+  The stretched appearance is what viewers show; a viewer that rebuilds it from those keys
+  would differ. Save as stamp from a scaled existing ink keeps its pen width (like new ink).

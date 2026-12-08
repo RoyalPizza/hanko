@@ -298,6 +298,10 @@ bool viewer_begin(Viewer& viewer, ID3D11Device* device)
     {
         viewer.panning = false;
     }
+    if (viewer.panning)
+    {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
     if (viewer.panning && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f))
     {
         ImGui::SetScrollX(viewer.scroll_x - io.MouseDelta.x);

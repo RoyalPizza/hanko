@@ -68,6 +68,8 @@ static void test_render_review_fixes(TestRun& run);
 static void test_stamps(TestRun& run);
 static void test_markup_write(TestRun& run);
 static void test_lines_and_stamps(TestRun& run);
+static void test_markup_resize(TestRun& run);
+static bool rect_size(const PdfObject* rect, double& width, double& height);
 static int count_ink(const Bitmap& bitmap, int x0, int y0, int x1, int y1);
 static bool pixel_is(const Bitmap& bitmap, int x, int y, uint8_t r, uint8_t g, uint8_t b);
 static void pdf_begin(TestPdf& pdf);
@@ -96,6 +98,7 @@ int tests_run()
     test_stamps(run);
     test_markup_write(run);
     test_lines_and_stamps(run);
+    test_markup_resize(run);
     test_update(run, build_classic_pdf(), false, "update (xref table)");
     test_update(run, build_xref_stream_pdf(false), true, "update (xref stream)");
     test_update(run, build_xref_stream_pdf(true), false, "update (hybrid)");
@@ -830,6 +833,131 @@ static int count_ink(const Bitmap& bitmap, int x0, int y0, int x1, int y1)
         }
     }
     return count;
+}
+
+// Resizing: new markups scaled (text by font size, strokes by their points), and an existing
+// markup scaled through the page's rotation when written.
+static void test_markup_resize(TestRun& run)
+{
+    FontFiles files;
+    PdfFont font;
+    markup_load_font(files, font);
+    time_t when = time(nullptr);
+
+    Markup line;
+    line.kind = MarkupKind::LINE;
+    line.created = when;
+    line.modified = when;
+    line.line_width = 2.0;
+    line.strokes.push_back({ { 10.0, 20.0 }, { 60.0, 20.0 } });
+    markup_fit_strokes(line);
+    Markup scaled_line = line;
+    markup_scale(scaled_line, font, line.x, line.y, 2.0, 2.0);
+    check(run,
+          std::fabs(scaled_line.x - 10.0) < 0.001 &&
+              std::fabs(scaled_line.width - 102.0) < 0.001 && scaled_line.line_width == 2.0,
+          "resize: stroke points scale about the origin, pen width stays");
+
+    Markup text;
+    text.kind = MarkupKind::TEXT;
+    text.text = "Checked";
+    text.font_size = 10.0;
+    text.x = 20.0;
+    text.y = 60.0;
+    markup_fit_text(text, font);
+    Markup scaled_text = text;
+    markup_scale(scaled_text, font, 20.0, 60.0, 2.0, 2.0);
+    check(run,
+          scaled_text.font_size == 20.0 &&
+              std::fabs(scaled_text.width - 2.0 * text.width) < 0.001 && scaled_text.x == 20.0 &&
+              scaled_text.y == 60.0,
+          "resize: text scales by its font size");
+
+    // Written on a page rotated 90: display x is page y. Scale the line 2x wide and 3x tall on
+    // screen about its box corner.
+    PdfDocument document;
+    document.data = to_bytes(build_page_pdf("", 90, ""));
+    check(run, pdf_document_load(document), "resize: page loads");
+    std::vector<uint8_t> out;
+    check(run, markup_write(document, { line, text }, {}, when, out), "resize: markups write");
+    PdfDocument written;
+    written.data = out;
+    check(run, pdf_document_load(written), "resize: written file loads");
+    std::vector<PdfAnnotation> annotations;
+    pdf_page_annotations(written, 0, annotations);
+    if (annotations.size() != 2)
+    {
+        check(run, false, "resize: two annotations");
+        return;
+    }
+
+    MarkupChange change;
+    change.number = annotations[0].number;
+    change.page_index = 0;
+    change.box_x = line.x;
+    change.box_y = line.y;
+    change.scale_x = 2.0;
+    change.scale_y = 3.0;
+    MarkupChange text_change;
+    text_change.number = annotations[1].number;
+    text_change.page_index = 0;
+    text_change.box_x = text.x;
+    text_change.box_y = text.y;
+    text_change.scale_x = 2.0;
+    text_change.scale_y = 2.0;
+    std::vector<uint8_t> changed_bytes;
+    check(run, markup_write(written, {}, { change, text_change }, when + 60, changed_bytes),
+          "resize: change writes");
+    PdfDocument changed;
+    changed.data = changed_bytes;
+    check(run, pdf_document_load(changed), "resize: changed file loads");
+    const PdfObject* resized = pdf_document_get(changed, change.number);
+    double old_width = 0.0;
+    double old_height = 0.0;
+    double new_width = 0.0;
+    double new_height = 0.0;
+    bool have_rects =
+        rect_size(pdf_dictionary_get(*pdf_document_get(written, change.number), "Rect"), old_width,
+                  old_height) &&
+        rect_size(pdf_dictionary_get(*resized, "Rect"), new_width, new_height);
+    check(run,
+          have_rects && std::fabs(new_width - 3.0 * old_width) < 0.001 &&
+              std::fabs(new_height - 2.0 * old_height) < 0.001,
+          "resize: /Rect scaled through the page rotation");
+    const PdfObject* ends = pdf_dictionary_get(*resized, "L");
+    double y0 = 0.0;
+    double y1 = 0.0;
+    bool have_ends = ends != nullptr && ends->type == PdfType::ARRAY && ends->items.size() == 4 &&
+                     pdf_get_number(&ends->items[1], y0) && pdf_get_number(&ends->items[3], y1);
+    check(run, have_ends && std::fabs(std::fabs(y1 - y0) - 100.0) < 0.001,
+          "resize: /L scaled with the box");
+    std::string later_date;
+    pdf_date_from_time(when + 60, later_date);
+    check(run, pdf_dictionary_get(*resized, "M")->text == later_date, "resize: modified date set");
+    const PdfObject* appearance =
+        pdf_dictionary_get(*pdf_document_get(changed, text_change.number), "DA");
+    check(run, appearance != nullptr && appearance->text.find("/Helv 20 Tf") != std::string::npos,
+          "resize: text font size in /DA scaled");
+}
+
+// The width and height of a [x0 y0 x1 y1] rectangle with x0 <= x1 and y0 <= y1.
+static bool rect_size(const PdfObject* rect, double& width, double& height)
+{
+    double values[4] = {};
+    if (rect == nullptr || rect->type != PdfType::ARRAY || rect->items.size() != 4)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < 4; i++)
+    {
+        if (!pdf_get_number(&rect->items[i], values[i]))
+        {
+            return false;
+        }
+    }
+    width = values[2] - values[0];
+    height = values[3] - values[1];
+    return width >= 0.0 && height >= 0.0;
 }
 
 // Appends a new object and changes the page, then reopens the result.

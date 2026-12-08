@@ -277,6 +277,31 @@ The owner creates a GitHub repo `hanko` and clones it to `D:\royal-git\hanko`. T
 moves there, with its git history, and the executable becomes `hanko.exe`. Paths in CLAUDE.md
 and the docs are updated to the new location.
 
+### Milestone 7: Resize and cursors
+
+Agreed with the owner 2026-12-08.
+
+**Handles:** when every selected markup is editable, the selection's box gets small square
+handles: one at each corner and, unless the selection holds text, one in the middle of each
+edge. A single new line (Line tool) gets a handle at each end instead, so its ends can be
+dragged.
+- Corner handles scale uniformly about the opposite corner (the shape keeps its proportions).
+- Edge handles stretch one way about the opposite edge.
+- Several selected markups (e.g. a placed stamp) scale together, as one box.
+- A box can't be made smaller than a few points.
+
+**What scaling does:**
+- *New text*: the font size scales; the box follows the text (owner's choice over wrapping
+  text in a box; to be reviewed later).
+- *New ink and lines*: the stroke points scale; the pen width stays.
+- *Existing markups* (when editing is allowed): like a move, the change is written as a
+  transform of `/Rect` and the geometry keys (`/InkList`, `/L`, `/Vertices`, `/QuadPoints`,
+  `/CL`), and `/M` is set to now. The appearance stream is kept; viewers fit it to the new
+  `/Rect` (ISO 32000-1 §12.5.5), so it stretches with the box.
+
+**Cursors:** resize arrows over a handle (and while dragging it), the four-way move arrow over
+a selected editable markup (and while moving), a hand while panning with the middle button.
+
 ### Maybe later: a pure Win32 branch
 
 After the final milestone, the owner may try a branch with the GUI in plain Win32 (no Dear
