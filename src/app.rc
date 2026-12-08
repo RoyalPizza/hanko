@@ -1,0 +1,43 @@
+// Windows resources both programs share: the icon, the version info and the manifest.
+// Not compiled on its own: src\cli\cli.rc and src\gui\gui.rc define APP_DESCRIPTION and
+// APP_FILE_NAME and include it. build.bat runs rc.exe from the repo root with /I src, so file
+// paths here are relative to the repo root.
+
+#include <windows.h>
+
+#include "version.hpp"
+
+// The red seal. Explorer shows the first icon for the exe; the viewer also uses it for its
+// window (gui_main.cpp).
+RESOURCE_APP_ICON ICON "assets\\hanko.ico"
+
+// Modern Windows dialogs, no admin, Windows 10/11, per-monitor DPI, long paths (app.manifest).
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "src\\app.manifest"
+
+// File properties > Details.
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, 0
+PRODUCTVERSION VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", APP_DESCRIPTION
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", APP_NAME_TEXT
+            VALUE "OriginalFilename", APP_FILE_NAME
+            VALUE "ProductName", APP_NAME_TEXT
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

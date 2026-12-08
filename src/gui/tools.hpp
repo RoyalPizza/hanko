@@ -1,0 +1,87 @@
+#pragma once
+
+#include "font/pdf_font.hpp"
+#include "gui/texture.hpp"
+#include "settings.hpp"
+#include "stamp/stamp.hpp"
+
+#include <d3d11.h>
+
+#include <string>
+#include <vector>
+
+// What the editor tabs share: the current tool and its colour and sizes, the settings, the
+// stamps (with their preview textures), and the font text markups use. Also the stamps panel,
+// the settings dialog and the "Save as stamp" dialog.
+
+enum class Tool
+{
+    SELECT,
+    TEXT,  // click, type, Enter
+    DATE,  // click: text with today's date
+    LINE,  // drag: a straight line
+    PEN,   // drag: freehand ink
+    STAMP, // click: place the chosen stamp
+};
+
+constexpr int MAX_STAMP_TEXT = 512;
+constexpr int MAX_STAMP_NAME = 128;
+
+struct Tools
+{
+    Tool tool = Tool::SELECT;
+    int stamp_index = -1; // Tool::STAMP: which stamp
+    Color color;
+    double text_size = 10.0;
+    double line_width = 1.5;
+
+    Settings settings;
+    std::vector<Stamp> stamps;
+    std::vector<Texture> previews; // one per stamp
+    double previews_scale = 0.0;   // pixels per point the previews were made at
+    bool stamps_changed = false;   // save the stamps file and rebuild previews
+
+    FontFiles font_files;
+    PdfFont font;
+    bool font_loaded = false;
+
+    // "Save as stamp": the markups to save, waiting for a name.
+    bool naming_stamp = false;
+    std::vector<Markup> stamp_source;
+    char stamp_name[MAX_STAMP_NAME] = {};
+
+    int rename_index = -1; // stamp being renamed from the panel
+    int delete_index = -1; // stamp waiting for "Delete?" to be answered
+    char rename_buffer[MAX_STAMP_NAME] = {};
+
+    bool show_settings = false;
+    char author[MAX_STAMP_NAME] = {};
+    char date_format[MAX_STAMP_NAME] = {};
+};
+
+// Loads settings and stamps (defaults if there is no file) and the text font.
+void tools_init(Tools& tools);
+
+// Frees the preview textures.
+void tools_shutdown(Tools& tools);
+
+// Switches tool. Picking a stamp also sets Tool::STAMP.
+void tools_select(Tools& tools, Tool tool);
+void tools_select_stamp(Tools& tools, int index);
+
+// The toolbar buttons for the tools, colour and sizes (part of the main toolbar).
+void tools_draw_toolbar(Tools& tools);
+
+// Keys V T D L P for the tools, 1-9 for the first nine stamps, Escape back to Select. Only
+// when no text field has the keyboard.
+void tools_handle_keys(Tools& tools);
+
+// The stamps panel: number, name and preview of each stamp; click to use, drag to reorder,
+// right click to rename or delete.
+void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scale);
+
+// Settings, and the name question for "Save as stamp". Call once per frame.
+void tools_draw_dialogs(Tools& tools);
+
+// Starts "Save as stamp" for these markups (asks for a name).
+void tools_save_as_stamp(Tools& tools, const std::vector<Markup>& markups);

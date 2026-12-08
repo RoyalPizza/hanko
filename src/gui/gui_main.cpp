@@ -1,0 +1,1456 @@
+#include "file.hpp"
+#include "gui/editor.hpp"
+#include "gui/icons.hpp"
+#include "version.hpp"
+#include "gui/tools.hpp"
+#include "log.hpp"
+#include "render/bitmap.hpp"
+#include "utf8.hpp"
+
+#include "imgui.h"
+#include "imgui_impl_dx11.h"
+#include "imgui_impl_win32.h"
+
+#include <windows.h>
+
+#include <commdlg.h>
+#include <d3d11.h>
+#include <shellapi.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <vector>
+
+constexpr int WINDOW_WIDTH = 1280;
+constexpr int WINDOW_HEIGHT = 900;
+constexpr float UI_FONT_SIZE = 17.0f;
+constexpr const char* ABOUT_TITLE = "About Hanko";
+constexpr DWORD DIALOG_PATH_BUFFER = 32768; // long paths (the manifest allows them)
+constexpr float ICON_SIZE = 15.0f;
+constexpr float ICON_WIDTH = 18.0f;
+constexpr float ICON_OFFSET_Y = 0.0f;
+constexpr const wchar_t* WINDOW_CLASS = L"hanko";
+constexpr const wchar_t* APP_NAME = L"Hanko";
+constexpr const char* APP_TITLE = "Hanko";
+constexpr const char* ERROR_TITLE = "Hanko";
+constexpr const char* CLOSE_TITLE = "Unsaved changes";
+constexpr const char* QUIT_TITLE = "Quit Hanko";
+constexpr float TOOLBAR_GROUP_GAP = 24.0f;
+constexpr float STAMPS_PANEL_WIDTH = 230.0f;
+constexpr float STATUS_GAP = 24.0f;
+constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before sleeping
+constexpr UINT SWAP_CHAIN_BUFFERS = 2;
+constexpr DWORD OCCLUDED_SLEEP_MS = 10;
+constexpr const char* LOG_FILE_NAME = "pdf-gui.log";
+constexpr int SCREENSHOT_FRAMES = 5; // frames drawn before a --screenshot is taken
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wparam,
+                                                             LPARAM lparam);
+
+// The window, the GPU device and what the window procedure needs to hand to the main loop.
+// One window per process.
+struct Gui
+{
+    HWND hwnd = nullptr;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    IDXGISwapChain* swap_chain = nullptr;
+    ID3D11RenderTargetView* render_target = nullptr;
+    bool occluded = false;
+    UINT resize_width = 0;
+    UINT resize_height = 0;
+    std::string dropped_file;
+    std::string error_message;
+    bool show_error = false;
+    bool quit = false;
+    std::vector<DocumentTab> tabs;
+    int active = -1;     // the selected tab
+    int select_tab = -1; // make this tab selected on the next frame
+    int next_tab_id = 1;
+    int close_tab_request = -1; // ask about unsaved changes before closing this tab
+    bool quit_request = false;  // ask about unsaved changes before quitting
+    bool quit_confirmed = false;
+    float dpi_scale = 1.0f;
+    int idle_frames = 0;
+    HICON icon_big = nullptr; // the seal from app.rc at the window's DPI
+    HICON icon_small = nullptr;
+    bool show_about = false;
+    Tools tools;
+    float new_dpi_scale = 0.0f;  // set by WM_DPICHANGED, applied before the next frame
+    std::string screenshot_path; // --screenshot: save the window after a few frames, then quit
+    int frames_drawn = 0;
+};
+
+static Gui gui;
+
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+static bool create_device();
+static void destroy_device();
+static void create_render_target();
+static void destroy_render_target();
+static void setup_imgui(float dpi_scale);
+static void apply_style(float dpi_scale);
+static void run_frame();
+static DocumentTab* active_tab();
+static bool any_busy();
+static bool any_unsaved();
+static void draw_menu();
+static void draw_toolbar();
+static void draw_tabs();
+static void draw_status_bar(float height);
+static void draw_dialogs();
+static void handle_shortcuts();
+static void open_file(const std::string& path);
+static bool save_tab(DocumentTab& tab, bool choose_file);
+static void request_close_tab(int index);
+static void close_tab(int index);
+static void show_error(const std::string& message);
+static void open_file_dialog();
+static bool save_file_dialog(std::string& path);
+static void update_title();
+static void read_command_line();
+static void save_screenshot();
+static void set_window_icons(UINT dpi);
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
+{
+    log_open_file(file_executable_folder() + LOG_FILE_NAME);
+    float dpi_scale = ImGui_ImplWin32_GetDpiScaleForMonitor(
+        MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY));
+
+    WNDCLASSEXW window_class = {};
+    window_class.cbSize = sizeof(window_class);
+    window_class.style = CS_CLASSDC;
+    window_class.lpfnWndProc = window_proc;
+    window_class.hInstance = instance;
+    window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    window_class.lpszClassName = WINDOW_CLASS;
+    RegisterClassExW(&window_class);
+
+    gui.hwnd =
+        CreateWindowW(WINDOW_CLASS, APP_NAME, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                      (int)(WINDOW_WIDTH * dpi_scale), (int)(WINDOW_HEIGHT * dpi_scale), nullptr,
+                      nullptr, instance, nullptr);
+    if (gui.hwnd == nullptr || !create_device())
+    {
+        log_error("can't create the window or the Direct3D 11 device");
+        destroy_device();
+        UnregisterClassW(WINDOW_CLASS, instance);
+        log_close_file();
+        return 1;
+    }
+
+    set_window_icons(GetDpiForWindow(gui.hwnd));
+    DragAcceptFiles(gui.hwnd, TRUE);
+    ShowWindow(gui.hwnd, show);
+    UpdateWindow(gui.hwnd);
+
+    // The monitor the window actually opened on decides the scale.
+    dpi_scale = (float)GetDpiForWindow(gui.hwnd) / (float)USER_DEFAULT_SCREEN_DPI;
+    setup_imgui(dpi_scale);
+    gui.dpi_scale = dpi_scale;
+    tools_init(gui.tools);
+    update_title();
+    read_command_line();
+
+    // Main loop: messages, then one frame. Everything runs on this thread.
+    while (!gui.quit)
+    {
+        // Nothing has happened for a few frames and nothing is waiting to render: sleep until
+        // the next message instead of redrawing the same picture.
+        if (gui.idle_frames >= IDLE_FRAMES_BEFORE_WAIT && gui.screenshot_path.empty())
+        {
+            WaitMessage();
+            gui.idle_frames = 0;
+        }
+
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            gui.idle_frames = 0;
+            if (msg.message == WM_QUIT)
+            {
+                gui.quit = true;
+            }
+        }
+        if (gui.quit)
+        {
+            break;
+        }
+
+        if (gui.occluded && gui.swap_chain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED)
+        {
+            Sleep(OCCLUDED_SLEEP_MS);
+            continue;
+        }
+        gui.occluded = false;
+
+        if (gui.resize_width != 0 && gui.resize_height != 0)
+        {
+            destroy_render_target();
+            gui.swap_chain->ResizeBuffers(0, gui.resize_width, gui.resize_height,
+                                          DXGI_FORMAT_UNKNOWN, 0);
+            gui.resize_width = 0;
+            gui.resize_height = 0;
+            create_render_target();
+        }
+
+        if (gui.new_dpi_scale > 0.0f)
+        {
+            apply_style(gui.new_dpi_scale);
+            gui.dpi_scale = gui.new_dpi_scale;
+            for (DocumentTab& tab : gui.tabs)
+            {
+                viewer_set_dpi_scale(tab.viewer, gui.new_dpi_scale);
+            }
+            gui.new_dpi_scale = 0.0f;
+        }
+
+        run_frame();
+        gui.idle_frames = any_busy() ? 0 : gui.idle_frames + 1;
+    }
+
+    for (DocumentTab& tab : gui.tabs)
+    {
+        editor_close(tab);
+    }
+    tools_shutdown(gui.tools);
+    ImGui_ImplDX11_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext();
+    destroy_device();
+    DestroyWindow(gui.hwnd);
+    UnregisterClassW(WINDOW_CLASS, instance);
+    log_close_file();
+    return 0;
+}
+
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam))
+    {
+        return 1;
+    }
+
+    switch (msg)
+    {
+        case WM_SIZE:
+            if (wparam != SIZE_MINIMIZED)
+            {
+                gui.resize_width = (UINT)LOWORD(lparam);
+                gui.resize_height = (UINT)HIWORD(lparam);
+            }
+            return 0;
+
+        case WM_SYSCOMMAND:
+            // Alt alone would open the window menu and freeze the frame loop.
+            if ((wparam & 0xFFF0) == SC_KEYMENU)
+            {
+                return 0;
+            }
+            break;
+
+        case WM_DROPFILES:
+        {
+            HDROP drop = (HDROP)wparam;
+            UINT len = DragQueryFileW(drop, 0, nullptr, 0);
+            std::vector<wchar_t> name((size_t)len + 1);
+            if (len > 0 && DragQueryFileW(drop, 0, name.data(), len + 1) > 0)
+            {
+                utf8_from_wide(name.data(), gui.dropped_file);
+            }
+            DragFinish(drop);
+            return 0;
+        }
+
+        case WM_DPICHANGED:
+        {
+            // Moved to a monitor with another scale: take Windows' suggested size, rescale.
+            const RECT* suggested = (const RECT*)lparam;
+            SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                         suggested->right - suggested->left, suggested->bottom - suggested->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            gui.new_dpi_scale = (float)HIWORD(wparam) / (float)USER_DEFAULT_SCREEN_DPI;
+            set_window_icons(HIWORD(wparam));
+            return 0;
+        }
+
+        case WM_CLOSE:
+            // Unsaved changes: ask first (the answer closes the window again, confirmed).
+            if (any_unsaved() && !gui.quit_confirmed)
+            {
+                gui.quit_request = true;
+                gui.idle_frames = 0;
+                return 0;
+            }
+            break;
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static bool create_device()
+{
+    DXGI_SWAP_CHAIN_DESC description = {};
+    description.BufferCount = SWAP_CHAIN_BUFFERS;
+    description.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.BufferDesc.RefreshRate.Numerator = 60;
+    description.BufferDesc.RefreshRate.Denominator = 1;
+    description.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+    description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    description.OutputWindow = gui.hwnd;
+    description.SampleDesc.Count = 1;
+    description.Windowed = TRUE;
+    description.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+    const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0 };
+    D3D_FEATURE_LEVEL level;
+    HRESULT result = D3D11CreateDeviceAndSwapChain(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &description,
+        &gui.swap_chain, &gui.device, &level, &gui.context);
+    if (result == DXGI_ERROR_UNSUPPORTED)
+    {
+        // No usable GPU: Windows' software rasterizer.
+        result = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels,
+                                               2, D3D11_SDK_VERSION, &description, &gui.swap_chain,
+                                               &gui.device, &level, &gui.context);
+    }
+    if (FAILED(result))
+    {
+        return false;
+    }
+
+    create_render_target();
+    return true;
+}
+
+static void destroy_device()
+{
+    destroy_render_target();
+    if (gui.swap_chain != nullptr)
+    {
+        gui.swap_chain->Release();
+        gui.swap_chain = nullptr;
+    }
+    if (gui.context != nullptr)
+    {
+        gui.context->Release();
+        gui.context = nullptr;
+    }
+    if (gui.device != nullptr)
+    {
+        gui.device->Release();
+        gui.device = nullptr;
+    }
+}
+
+static void create_render_target()
+{
+    ID3D11Texture2D* back_buffer = nullptr;
+    if (FAILED(gui.swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))))
+    {
+        return;
+    }
+    gui.device->CreateRenderTargetView(back_buffer, nullptr, &gui.render_target);
+    back_buffer->Release();
+}
+
+static void destroy_render_target()
+{
+    if (gui.render_target != nullptr)
+    {
+        gui.render_target->Release();
+        gui.render_target = nullptr;
+    }
+}
+
+static void setup_imgui(float dpi_scale)
+{
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr; // no imgui.ini next to the exe
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+
+    apply_style(dpi_scale);
+
+    // Segoe UI is on every Windows; fall back to ImGui's built-in font.
+    std::string folder = file_windows_folder();
+    if (!folder.empty())
+    {
+        std::string font_path = folder + "Fonts\\segoeui.ttf";
+        std::vector<wchar_t> wide_font_path;
+        if (utf8_to_wide(font_path, wide_font_path) &&
+            GetFileAttributesW(wide_font_path.data()) != INVALID_FILE_ATTRIBUTES)
+        {
+            io.Fonts->AddFontFromFileTTF(font_path.c_str(), UI_FONT_SIZE);
+        }
+    }
+    if (io.Fonts->Fonts.empty())
+    {
+        io.Fonts->AddFontDefault();
+    }
+    // The icon font is a resource in the exe (gui.rc); the atlas reads it in place.
+    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(RESOURCE_ICON_FONT), RT_RCDATA);
+    HGLOBAL loaded = resource != nullptr ? LoadResource(nullptr, resource) : nullptr;
+    void* font_data = loaded != nullptr ? LockResource(loaded) : nullptr;
+    DWORD font_size = resource != nullptr ? SizeofResource(nullptr, resource) : 0;
+    if (font_data != nullptr && font_size > 0)
+    {
+        ImFontConfig icons;
+        icons.MergeMode = true;
+        icons.FontDataOwnedByAtlas = false;  // resource memory, never freed
+        icons.GlyphMinAdvanceX = ICON_WIDTH; // same width for every icon, so buttons line up
+        icons.GlyphOffset.y = ICON_OFFSET_Y;
+        io.Fonts->AddFontFromMemoryTTF(font_data, (int)font_size, ICON_SIZE, &icons);
+    }
+    else
+    {
+        log_warning("the icon font resource is missing; toolbar icons won't show");
+    }
+
+    ImGui_ImplWin32_Init(gui.hwnd);
+    ImGui_ImplDX11_Init(gui.device, gui.context);
+}
+
+// Sizes are scaled once into the style, so a new scale starts from a fresh style.
+static void apply_style(float dpi_scale)
+{
+    ImGuiStyle& style = ImGui::GetStyle();
+    style = ImGuiStyle();
+    ImGui::StyleColorsDark();
+    style.WindowRounding = 0.0f;
+    style.FrameRounding = 3.0f;
+    style.ScaleAllSizes(dpi_scale);
+    style.FontScaleDpi = dpi_scale;
+}
+
+static void run_frame()
+{
+    if (!gui.dropped_file.empty())
+    {
+        std::string path = gui.dropped_file;
+        gui.dropped_file.clear();
+        open_file(path);
+    }
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+
+    handle_shortcuts();
+
+    // One full-window ImGui window: menu bar, toolbar, tabs with their page views, status bar.
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("main", nullptr, flags);
+    ImGui::PopStyleVar();
+
+    draw_menu();
+    draw_toolbar();
+    float status_height = ImGui::GetFrameHeight();
+    ImVec2 available = ImGui::GetContentRegionAvail();
+    float panel_width = STAMPS_PANEL_WIDTH * gui.dpi_scale;
+    float documents_width = available.x - panel_width;
+    ImGui::BeginChild("documents", ImVec2(documents_width, available.y - status_height));
+    draw_tabs();
+    ImGui::EndChild();
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::BeginChild("stamps panel", ImVec2(panel_width, available.y - status_height),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    tools_draw_stamps_panel(gui.tools, gui.device, gui.dpi_scale);
+    ImGui::EndChild();
+    draw_status_bar(status_height);
+    draw_dialogs();
+    tools_draw_dialogs(gui.tools);
+
+    ImGui::End();
+
+    DocumentTab* tab = active_tab();
+    if (tab != nullptr)
+    {
+        editor_draw_properties(*tab);
+    }
+
+    ImGui::Render();
+
+    const float clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    gui.context->OMSetRenderTargets(1, &gui.render_target, nullptr);
+    gui.context->ClearRenderTargetView(gui.render_target, clear);
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+
+    gui.frames_drawn++;
+    if (!gui.screenshot_path.empty() && gui.frames_drawn == SCREENSHOT_FRAMES)
+    {
+        save_screenshot();
+        gui.quit_confirmed = true;
+        PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+    }
+
+    HRESULT result = gui.swap_chain->Present(1, 0); // vsync
+    gui.occluded = result == DXGI_STATUS_OCCLUDED;
+}
+
+static DocumentTab* active_tab()
+{
+    if (gui.active < 0 || gui.active >= (int)gui.tabs.size())
+    {
+        return nullptr;
+    }
+    return &gui.tabs[(size_t)gui.active];
+}
+
+// Only the selected tab is drawn, so only it can still be rendering.
+static bool any_busy()
+{
+    DocumentTab* tab = active_tab();
+    return tab != nullptr && tab->viewer.busy;
+}
+
+static bool any_unsaved()
+{
+    for (const DocumentTab& tab : gui.tabs)
+    {
+        if (tab.dirty)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void draw_menu()
+{
+    if (!ImGui::BeginMenuBar())
+    {
+        return;
+    }
+
+    DocumentTab* tab = active_tab();
+    bool open = tab != nullptr && tab->viewer.open;
+    if (ImGui::BeginMenu("File"))
+    {
+        if (ImGui::MenuItem("Open...", "Ctrl+O"))
+        {
+            open_file_dialog();
+        }
+        if (ImGui::MenuItem("Save", "Ctrl+S", false, open))
+        {
+            save_tab(*tab, false);
+        }
+        if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S", false, open))
+        {
+            save_tab(*tab, true);
+        }
+        if (ImGui::MenuItem("Close", "Ctrl+W", false, open))
+        {
+            request_close_tab(gui.active);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Exit", "Alt+F4"))
+        {
+            PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+        }
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Edit", open))
+    {
+        if (ImGui::MenuItem("Delete", "Del"))
+        {
+            editor_delete_selected(*tab);
+        }
+        ImGui::Separator();
+        ImGui::MenuItem("Allow editing existing markups", nullptr, &tab->allow_editing);
+        ImGui::MenuItem("Properties", nullptr, &tab->show_properties);
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Tools"))
+    {
+        struct ToolItem
+        {
+            const char* label;
+            const char* key;
+            Tool tool;
+        };
+        const ToolItem items[] = { { "Select", "V", Tool::SELECT },
+                                   { "Text", "T", Tool::TEXT },
+                                   { "Date", "D", Tool::DATE },
+                                   { "Line", "L", Tool::LINE },
+                                   { "Pen", "P", Tool::PEN } };
+        for (const ToolItem& item : items)
+        {
+            if (ImGui::MenuItem(item.label, item.key, gui.tools.tool == item.tool))
+            {
+                tools_select(gui.tools, item.tool);
+            }
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Settings..."))
+        {
+            gui.tools.show_settings = true;
+        }
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("View", open))
+    {
+        Viewer& viewer = tab->viewer;
+        if (ImGui::MenuItem("Zoom In", "Ctrl+="))
+        {
+            viewer.zoom_request = ZoomRequest::STEP_IN;
+        }
+        if (ImGui::MenuItem("Zoom Out", "Ctrl+-"))
+        {
+            viewer.zoom_request = ZoomRequest::STEP_OUT;
+        }
+        if (ImGui::MenuItem("Actual Size", "Ctrl+0"))
+        {
+            viewer.zoom_request = ZoomRequest::ACTUAL_SIZE;
+        }
+        if (ImGui::MenuItem("Fit Width", "Ctrl+1"))
+        {
+            viewer.zoom_request = ZoomRequest::FIT_WIDTH;
+        }
+        if (ImGui::MenuItem("Fit Page", "Ctrl+2"))
+        {
+            viewer.zoom_request = ZoomRequest::FIT_PAGE;
+        }
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Go", open))
+    {
+        Viewer& viewer = tab->viewer;
+        int count = (int)viewer.document.pages.size();
+        if (ImGui::MenuItem("Previous Page", "Page Up", false, viewer.current_page > 0))
+        {
+            viewer.page_request = viewer.current_page - 1;
+        }
+        if (ImGui::MenuItem("Next Page", "Page Down", false, viewer.current_page + 1 < count))
+        {
+            viewer.page_request = viewer.current_page + 1;
+        }
+        if (ImGui::MenuItem("First Page", "Home"))
+        {
+            viewer.page_request = 0;
+        }
+        if (ImGui::MenuItem("Last Page", "End"))
+        {
+            viewer.page_request = count - 1;
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Help"))
+    {
+        if (ImGui::MenuItem("About Hanko"))
+        {
+            gui.show_about = true;
+        }
+        ImGui::EndMenu();
+    }
+
+    ImGui::EndMenuBar();
+}
+
+// Buttons for the common commands, and the editing toggle.
+static void draw_toolbar()
+{
+    DocumentTab* tab = active_tab();
+    bool open = tab != nullptr && tab->viewer.open;
+    ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::SetCursorPos(ImVec2(style.ItemSpacing.x, ImGui::GetCursorPosY() + style.ItemSpacing.y));
+
+    if (ImGui::Button(ICON_OPEN))
+    {
+        open_file_dialog();
+    }
+    ImGui::SetItemTooltip("Open (Ctrl+O)");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!open || !tab->dirty);
+    if (ImGui::Button(ICON_SAVE))
+    {
+        save_tab(*tab, false);
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Save (Ctrl+S)");
+
+    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    tools_draw_toolbar(gui.tools);
+
+    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    ImGui::BeginDisabled(!open);
+    if (ImGui::Button(ICON_ZOOM_OUT))
+    {
+        tab->viewer.zoom_request = ZoomRequest::STEP_OUT;
+    }
+    ImGui::SetItemTooltip("Zoom out (or the mouse wheel)");
+    ImGui::SameLine();
+    ImGui::Text("%d%%", open ? viewer_zoom_percent(tab->viewer) : 100);
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_ZOOM_IN))
+    {
+        tab->viewer.zoom_request = ZoomRequest::STEP_IN;
+    }
+    ImGui::SetItemTooltip("Zoom in (or the mouse wheel)");
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FIT_WIDTH))
+    {
+        tab->viewer.zoom_request = ZoomRequest::FIT_WIDTH;
+    }
+    ImGui::SetItemTooltip("Fit width");
+
+    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    bool unused = false;
+    bool* allow = open ? &tab->allow_editing : &unused;
+    if (ImGui::Button(*allow ? ICON_UNLOCKED " Existing markups editable"
+                             : ICON_LOCKED " Existing markups locked"))
+    {
+        *allow = !*allow;
+    }
+    ImGui::SetItemTooltip("Markups already in the file are read-only unless this is unlocked");
+    ImGui::EndDisabled();
+
+    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    if (ImGui::Button(ICON_SETTINGS))
+    {
+        gui.tools.show_settings = true;
+    }
+    ImGui::SetItemTooltip("Settings: author and date format");
+    ImGui::Dummy(ImVec2(0.0f, style.ItemSpacing.y));
+}
+
+static void draw_tabs()
+{
+    if (gui.tabs.empty())
+    {
+        Viewer empty;
+        viewer_begin(empty, gui.device);
+        return;
+    }
+
+    if (!ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_AutoSelectNewTabs |
+                                        ImGuiTabBarFlags_FittingPolicyScroll))
+    {
+        return;
+    }
+    int close_index = -1;
+    for (size_t i = 0; i < gui.tabs.size(); i++)
+    {
+        DocumentTab& tab = gui.tabs[i];
+        std::string label = editor_title(tab) + "###tab" + std::to_string(tab.id);
+        bool keep = true;
+        ImGuiTabItemFlags flags = gui.select_tab == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
+        if (ImGui::BeginTabItem(label.c_str(), &keep, flags))
+        {
+            if (gui.active != (int)i)
+            {
+                gui.active = (int)i;
+                update_title();
+            }
+            editor_draw(tab, gui.tools, gui.device);
+            ImGui::EndTabItem();
+        }
+        if (!keep)
+        {
+            close_index = (int)i;
+        }
+    }
+    gui.select_tab = -1;
+    ImGui::EndTabBar();
+    if (close_index >= 0)
+    {
+        request_close_tab(close_index);
+    }
+}
+
+static void draw_status_bar(float height)
+{
+    DocumentTab* tab = active_tab();
+    ImGui::BeginChild("status", ImVec2(0.0f, height), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoScrollbar);
+    ImGui::SetCursorPosX(ImGui::GetStyle().ItemSpacing.x);
+    if (tab != nullptr && tab->viewer.open)
+    {
+        const Viewer& viewer = tab->viewer;
+        int selected = 0;
+        for (const EditorMarkup& markup : tab->markups)
+        {
+            selected += markup.selected && !markup.deleted ? 1 : 0;
+        }
+        ImGui::Text("Page %d of %d", viewer.current_page + 1, (int)viewer.document.pages.size());
+        ImGui::SameLine(0.0f, STATUS_GAP);
+        ImGui::Text("%d%%", viewer_zoom_percent(viewer));
+        ImGui::SameLine(0.0f, STATUS_GAP);
+        ImGui::Text("%zu markups, %d selected", tab->markups.size(), selected);
+        ImGui::SameLine(0.0f, STATUS_GAP);
+        ImGui::TextUnformatted(tab->allow_editing ? "editing existing markups allowed"
+                                                  : "existing markups read-only");
+        ImGui::SameLine(0.0f, STATUS_GAP);
+        ImGui::TextUnformatted(viewer.path.c_str());
+    }
+    else
+    {
+        ImGui::TextUnformatted("No document");
+    }
+    ImGui::EndChild();
+}
+
+// Error messages, and the questions about unsaved changes.
+static void draw_dialogs()
+{
+    if (gui.show_about)
+    {
+        ImGui::OpenPopup(ABOUT_TITLE);
+        gui.show_about = false;
+    }
+    if (ImGui::BeginPopupModal(ABOUT_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::Text(APP_NAME_TEXT " " VERSION_TEXT);
+        ImGui::TextUnformatted(
+            "Stamps, initials and signatures on PDFs, as standard annotations.");
+        ImGui::Spacing();
+        ImGui::TextDisabled(
+            "UI: Dear ImGui (MIT). Toolbar icons: Font Awesome Free (SIL OFL 1.1).");
+        ImGui::TextDisabled("Settings and stamps: %s", file_app_data_folder().c_str());
+        ImGui::Spacing();
+        bool key_close =
+            !ImGui::IsWindowAppearing() && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                                            ImGui::IsKeyPressed(ImGuiKey_Enter, false));
+        if (ImGui::Button("OK") || key_close)
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (gui.show_error)
+    {
+        ImGui::OpenPopup(ERROR_TITLE);
+        gui.show_error = false;
+    }
+    if (ImGui::BeginPopupModal(ERROR_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::TextUnformatted(gui.error_message.c_str());
+        if (ImGui::Button("OK") || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (gui.close_tab_request >= 0)
+    {
+        ImGui::OpenPopup(CLOSE_TITLE);
+    }
+    if (ImGui::BeginPopupModal(CLOSE_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        int index = gui.close_tab_request;
+        if (index < 0 || index >= (int)gui.tabs.size())
+        {
+            gui.close_tab_request = -1;
+            ImGui::CloseCurrentPopup();
+        }
+        else
+        {
+            DocumentTab& tab = gui.tabs[(size_t)index];
+            ImGui::Text("%s has unsaved changes.", editor_title(tab).c_str());
+            if (ImGui::Button("Save"))
+            {
+                if (save_tab(tab, false))
+                {
+                    close_tab(index);
+                }
+                gui.close_tab_request = -1;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Don't save"))
+            {
+                close_tab(index);
+                gui.close_tab_request = -1;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            {
+                gui.close_tab_request = -1;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+    }
+
+    if (gui.quit_request)
+    {
+        ImGui::OpenPopup(QUIT_TITLE);
+        gui.quit_request = false;
+    }
+    if (ImGui::BeginPopupModal(QUIT_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::TextUnformatted("Some documents have unsaved changes.");
+        if (ImGui::Button("Save all"))
+        {
+            bool saved = true;
+            for (DocumentTab& tab : gui.tabs)
+            {
+                saved = saved && (!tab.dirty || save_tab(tab, false));
+            }
+            ImGui::CloseCurrentPopup();
+            if (saved)
+            {
+                gui.quit_confirmed = true;
+                PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Don't save"))
+        {
+            ImGui::CloseCurrentPopup();
+            gui.quit_confirmed = true;
+            PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+static void handle_shortcuts()
+{
+    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+    {
+        return;
+    }
+    tools_handle_keys(gui.tools);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O))
+    {
+        open_file_dialog();
+    }
+    DocumentTab* tab = active_tab();
+    if (tab == nullptr || !tab->viewer.open)
+    {
+        return;
+    }
+
+    Viewer& viewer = tab->viewer;
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S))
+    {
+        save_tab(*tab, true);
+        return;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
+    {
+        save_tab(*tab, false);
+        return;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W))
+    {
+        request_close_tab(gui.active);
+        return;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Equal) ||
+        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_KeypadAdd))
+    {
+        viewer.zoom_request = ZoomRequest::STEP_IN;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Minus) ||
+        ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_KeypadSubtract))
+    {
+        viewer.zoom_request = ZoomRequest::STEP_OUT;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_0))
+    {
+        viewer.zoom_request = ZoomRequest::ACTUAL_SIZE;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_1))
+    {
+        viewer.zoom_request = ZoomRequest::FIT_WIDTH;
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_2))
+    {
+        viewer.zoom_request = ZoomRequest::FIT_PAGE;
+    }
+
+    int count = (int)viewer.document.pages.size();
+    if (ImGui::IsKeyPressed(ImGuiKey_PageDown) && viewer.current_page + 1 < count)
+    {
+        viewer.page_request = viewer.current_page + 1;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_PageUp) && viewer.current_page > 0)
+    {
+        viewer.page_request = viewer.current_page - 1;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Home))
+    {
+        viewer.page_request = 0;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_End))
+    {
+        viewer.page_request = count - 1;
+    }
+}
+
+// Opens a file in a new tab, or switches to its tab if it's already open.
+static void open_file(const std::string& path)
+{
+    for (size_t i = 0; i < gui.tabs.size(); i++)
+    {
+        if (file_same(gui.tabs[i].viewer.path, path))
+        {
+            gui.select_tab = (int)i;
+            return;
+        }
+    }
+
+    log_clear_last_error();
+    DocumentTab tab;
+    tab.id = gui.next_tab_id++;
+    tab.viewer.dpi_scale = gui.dpi_scale;
+    if (!editor_open(tab, path))
+    {
+        show_error(path + "\n\n" + log_last_error());
+        return;
+    }
+    gui.tabs.push_back(std::move(tab));
+    gui.select_tab = (int)gui.tabs.size() - 1;
+    gui.active = gui.select_tab;
+    update_title();
+}
+
+// Saves the tab to its file, or asks for a new file first (Save As). Shows an error and
+// returns false if saving fails or is cancelled.
+static bool save_tab(DocumentTab& tab, bool choose_file)
+{
+    editor_finish_input(tab, gui.tools);
+    std::string path = tab.viewer.path;
+    if (choose_file && !save_file_dialog(path))
+    {
+        return false;
+    }
+    for (const DocumentTab& other : gui.tabs)
+    {
+        if (&other != &tab && file_same(other.viewer.path, path))
+        {
+            show_error("Can't save as " + path +
+                       "\n\nThat file is open in another tab. Close that tab first.");
+            return false;
+        }
+    }
+
+    log_clear_last_error();
+    if (!editor_save(tab, path))
+    {
+        show_error("Can't save " + path + "\n\n" + log_last_error());
+        return false;
+    }
+    update_title();
+    return true;
+}
+
+// Closing a tab with unsaved changes asks first.
+static void request_close_tab(int index)
+{
+    if (index < 0 || index >= (int)gui.tabs.size())
+    {
+        return;
+    }
+    if (gui.tabs[(size_t)index].dirty)
+    {
+        gui.close_tab_request = index;
+        return;
+    }
+    close_tab(index);
+}
+
+// The selected tab stays selected; closing the selected tab selects its neighbour.
+static void close_tab(int index)
+{
+    editor_close(gui.tabs[(size_t)index]);
+    gui.tabs.erase(gui.tabs.begin() + index);
+    if (index < gui.active)
+    {
+        gui.active--;
+    }
+    if (gui.active >= (int)gui.tabs.size())
+    {
+        gui.active = (int)gui.tabs.size() - 1;
+    }
+    gui.select_tab = gui.active;
+    update_title();
+}
+
+static void show_error(const std::string& message)
+{
+    gui.error_message = message;
+    gui.show_error = true;
+}
+
+// The standard Windows open dialog, PDFs only.
+static void open_file_dialog()
+{
+    std::vector<wchar_t> file_name(DIALOG_PATH_BUFFER);
+    OPENFILENAMEW dialog = {};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = gui.hwnd;
+    dialog.lpstrFilter = L"PDF files (*.pdf)\0*.pdf\0All files (*.*)\0*.*\0";
+    dialog.lpstrFile = file_name.data();
+    dialog.nMaxFile = (DWORD)file_name.size();
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (!GetOpenFileNameW(&dialog))
+    {
+        return; // cancelled
+    }
+
+    std::string path;
+    if (utf8_from_wide(file_name.data(), path))
+    {
+        open_file(path);
+    }
+}
+
+// The standard Windows save dialog. path is the suggested name in, the chosen one out. Returns
+// false if cancelled.
+static bool save_file_dialog(std::string& path)
+{
+    std::vector<wchar_t> suggested;
+    std::vector<wchar_t> file_name(DIALOG_PATH_BUFFER);
+    if (utf8_to_wide(path, suggested) && suggested.size() < file_name.size())
+    {
+        memcpy(file_name.data(), suggested.data(), suggested.size() * sizeof(wchar_t));
+    }
+    OPENFILENAMEW dialog = {};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = gui.hwnd;
+    dialog.lpstrFilter = L"PDF files (*.pdf)\0*.pdf\0";
+    dialog.lpstrFile = file_name.data();
+    dialog.nMaxFile = (DWORD)file_name.size();
+    dialog.lpstrDefExt = L"pdf";
+    dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    if (!GetSaveFileNameW(&dialog))
+    {
+        return false;
+    }
+    return utf8_from_wide(file_name.data(), path);
+}
+
+static void update_title()
+{
+    std::string title = APP_TITLE;
+    DocumentTab* tab = active_tab();
+    if (tab != nullptr && tab->viewer.open)
+    {
+        title = editor_title(*tab) + " - " + APP_TITLE;
+    }
+
+    std::vector<wchar_t> wide;
+    if (utf8_to_wide(title, wide))
+    {
+        SetWindowTextW(gui.hwnd, wide.data());
+    }
+}
+
+// pdf-gui.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]
+// [--test-move dx dy] [--test-delete] [--test-text x y text] [--test-date x y]
+// [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-save-stamp] [--save-as out.pdf]
+// [--screenshot out.bmp]. All but the file are for checking the GUI without a person.
+static void read_command_line()
+{
+    int count = 0;
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (arguments == nullptr)
+    {
+        return;
+    }
+
+    std::string file;
+    int zoom_percent = 0;
+    int page_number = 0;
+    bool allow_editing = false;
+    int select_markup = 0;
+    double move_x = 0.0;
+    double move_y = 0.0;
+    bool delete_selected = false;
+    // --test-text/--test-date/--test-line/--test-stamp in order: the option, then its values.
+    std::vector<std::vector<std::string>> places;
+    bool save_stamp = false;
+    std::string save_as;
+    for (int i = 1; i < count; i++)
+    {
+        std::string argument;
+        if (!utf8_from_wide(arguments[i], argument))
+        {
+            continue;
+        }
+        if (argument == "--page" && i + 1 < count)
+        {
+            std::string number;
+            utf8_from_wide(arguments[i + 1], number);
+            page_number = atoi(number.c_str());
+            i++;
+            continue;
+        }
+        if (argument == "--test-move" && i + 2 < count)
+        {
+            std::string x;
+            std::string y;
+            utf8_from_wide(arguments[i + 1], x);
+            utf8_from_wide(arguments[i + 2], y);
+            move_x = atof(x.c_str());
+            move_y = atof(y.c_str());
+            i += 2;
+            continue;
+        }
+        if (argument == "--test-delete")
+        {
+            delete_selected = true;
+            continue;
+        }
+        if (argument == "--test-save-stamp")
+        {
+            save_stamp = true;
+            continue;
+        }
+        // Placements: the option and its values, kept as text and run after opening.
+        int values = argument == "--test-text"    ? 3
+                     : argument == "--test-date"  ? 2
+                     : argument == "--test-line"  ? 4
+                     : argument == "--test-stamp" ? 3
+                                                  : -1;
+        if (values > 0 && i + values < count)
+        {
+            std::vector<std::string> place = { argument };
+            for (int k = 1; k <= values; k++)
+            {
+                std::string value;
+                utf8_from_wide(arguments[i + k], value);
+                place.push_back(value);
+            }
+            places.push_back(place);
+            i += values;
+            continue;
+        }
+        if (argument == "--save-as" && i + 1 < count)
+        {
+            utf8_from_wide(arguments[i + 1], save_as);
+            i++;
+            continue;
+        }
+        if (argument == "--allow-editing")
+        {
+            allow_editing = true;
+            continue;
+        }
+        if (argument == "--select" && i + 1 < count)
+        {
+            std::string number;
+            utf8_from_wide(arguments[i + 1], number);
+            select_markup = atoi(number.c_str());
+            i++;
+            continue;
+        }
+        if (argument == "--zoom" && i + 1 < count)
+        {
+            std::string percent;
+            utf8_from_wide(arguments[i + 1], percent);
+            zoom_percent = atoi(percent.c_str());
+            i++;
+            continue;
+        }
+        if (argument == "--screenshot" && i + 1 < count)
+        {
+            utf8_from_wide(arguments[i + 1], gui.screenshot_path);
+            i++;
+            continue;
+        }
+        file = argument;
+    }
+    LocalFree(arguments);
+
+    if (!file.empty())
+    {
+        open_file(file);
+    }
+    DocumentTab* tab = active_tab();
+    if (tab == nullptr)
+    {
+        return;
+    }
+    if (zoom_percent > 0)
+    {
+        tab->viewer.zoom_request = ZoomRequest::EXACT;
+        tab->viewer.zoom_target = zoom_percent / 100.0;
+    }
+    if (page_number > 0)
+    {
+        tab->viewer.page_request = page_number - 1;
+    }
+    tab->allow_editing = allow_editing;
+    if (select_markup > 0 && select_markup <= (int)tab->markups.size())
+    {
+        tab->markups[(size_t)select_markup - 1].selected = true;
+        tab->show_properties = true;
+    }
+
+    // The same steps a mouse drag, the Delete key and Save As take.
+    for (EditorMarkup& markup : tab->markups)
+    {
+        if (markup.selected && editor_markup_editable(*tab, markup) &&
+            (move_x != 0.0 || move_y != 0.0))
+        {
+            markup.move_x += move_x;
+            markup.move_y += move_y;
+            tab->dirty = true;
+        }
+    }
+    if (delete_selected)
+    {
+        editor_delete_selected(*tab);
+    }
+
+    // Placements on page 1, in display points; the same calls the tools make.
+    for (const std::vector<std::string>& place : places)
+    {
+        const std::string& option = place[0];
+        // --test-text ends with its text; every other value is a number.
+        size_t number_count = option == "--test-text" ? place.size() - 2 : place.size() - 1;
+        std::vector<double> numbers;
+        for (size_t k = 1; k <= number_count; k++)
+        {
+            numbers.push_back(atof(place[k].c_str()));
+        }
+        std::string text = option == "--test-text" ? place.back() : "";
+        if (option == "--test-text" && numbers.size() >= 2)
+        {
+            editor_place_text(*tab, gui.tools, 0, numbers[0], numbers[1], text, "Text");
+        }
+        else if (option == "--test-date" && numbers.size() >= 2)
+        {
+            editor_place_date(*tab, gui.tools, 0, numbers[0], numbers[1]);
+        }
+        else if (option == "--test-line" && numbers.size() >= 4)
+        {
+            editor_place_line(*tab, gui.tools, 0, numbers[0], numbers[1], numbers[2], numbers[3]);
+        }
+        else if (option == "--test-stamp" && numbers.size() >= 3)
+        {
+            editor_place_stamp(*tab, gui.tools, (int)numbers[0] - 1, 0, numbers[1], numbers[2]);
+        }
+    }
+    if (save_stamp && editor_save_selection_as_stamp(*tab, gui.tools))
+    {
+        // Named without asking, so the run doesn't wait for a person.
+        Stamp stamp;
+        stamp_from_markups("Test stamp", gui.tools.stamp_source, gui.tools.settings, time(nullptr),
+                           stamp);
+        gui.tools.stamps.push_back(stamp);
+        gui.tools.naming_stamp = false;
+        gui.tools.previews_scale = 0.0;
+    }
+    if (!save_as.empty() && !editor_save(*tab, save_as))
+    {
+        log_error("test: can't save to %s", save_as.c_str());
+    }
+}
+
+// Copies the back buffer (before Present, while it still holds this frame) through a CPU
+// readable texture into a BMP file.
+static void save_screenshot()
+{
+    ID3D11Texture2D* back_buffer = nullptr;
+    if (FAILED(gui.swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))))
+    {
+        log_error("screenshot: can't get the back buffer");
+        return;
+    }
+
+    D3D11_TEXTURE2D_DESC description;
+    back_buffer->GetDesc(&description);
+    description.Usage = D3D11_USAGE_STAGING;
+    description.BindFlags = 0;
+    description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    description.MiscFlags = 0;
+
+    ID3D11Texture2D* staging = nullptr;
+    if (FAILED(gui.device->CreateTexture2D(&description, nullptr, &staging)))
+    {
+        back_buffer->Release();
+        log_error("screenshot: can't create a staging texture");
+        return;
+    }
+    gui.context->CopyResource(staging, back_buffer);
+    back_buffer->Release();
+
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(gui.context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped)))
+    {
+        staging->Release();
+        log_error("screenshot: can't read the staging texture");
+        return;
+    }
+
+    Bitmap bitmap;
+    bitmap_create(bitmap, (int)description.Width, (int)description.Height, 0, 0, 0);
+    size_t row_bytes = (size_t)description.Width * 4;
+    for (UINT y = 0; y < description.Height; y++)
+    {
+        const uint8_t* source = (const uint8_t*)mapped.pData + (size_t)y * mapped.RowPitch;
+        memcpy(&bitmap.pixels[(size_t)y * row_bytes], source, row_bytes);
+    }
+    gui.context->Unmap(staging, 0);
+    staging->Release();
+
+    if (bitmap_write_bmp(bitmap, gui.screenshot_path))
+    {
+        log_info("screenshot saved to %s", gui.screenshot_path.c_str());
+    }
+}
+
+// The seal from app.rc in the sizes Windows wants at this DPI: large for Alt+Tab and the
+// taskbar, small for the title bar. Replaces (and frees) the ones set before.
+static void set_window_icons(UINT dpi)
+{
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    HICON big_icon = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(RESOURCE_APP_ICON), IMAGE_ICON,
+                                       GetSystemMetricsForDpi(SM_CXICON, dpi),
+                                       GetSystemMetricsForDpi(SM_CYICON, dpi), LR_DEFAULTCOLOR);
+    HICON small_icon =
+        (HICON)LoadImageW(instance, MAKEINTRESOURCEW(RESOURCE_APP_ICON), IMAGE_ICON,
+                          GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+                          GetSystemMetricsForDpi(SM_CYSMICON, dpi), LR_DEFAULTCOLOR);
+    if (big_icon != nullptr)
+    {
+        SendMessageW(gui.hwnd, WM_SETICON, ICON_BIG, (LPARAM)big_icon);
+        if (gui.icon_big != nullptr)
+        {
+            DestroyIcon(gui.icon_big);
+        }
+        gui.icon_big = big_icon;
+    }
+    if (small_icon != nullptr)
+    {
+        SendMessageW(gui.hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
+        if (gui.icon_small != nullptr)
+        {
+            DestroyIcon(gui.icon_small);
+        }
+        gui.icon_small = small_icon;
+    }
+}

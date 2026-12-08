@@ -1,0 +1,9 @@
+// Resources for pdf-gui.exe: the shared icon, version info and manifest, plus the toolbar icon
+// font (third-party/fontawesome, SIL OFL 1.1), so the exe needs no files next to it.
+
+#define APP_DESCRIPTION "Hanko PDF stamps"
+#define APP_FILE_NAME "pdf-gui.exe"
+
+#include "app.rc"
+
+RESOURCE_ICON_FONT RCDATA "third-party\\fontawesome\\fa-solid-900.ttf"

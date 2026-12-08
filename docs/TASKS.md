@@ -1,0 +1,230 @@
+# Tasks
+
+One task at a time, in order. Tick it off and add anything learned under Notes before starting the
+next. Milestones are described in `design.md`.
+
+## Milestone 0: CLI
+
+- [x] `build.bat`: debug and `release` builds, finds MSVC via vswhere if `cl` isn't on PATH,
+      `/std:c++20 /W4 /WX /we4062`, output `bin\pdf.exe`, objects in `obj\`
+- [x] `.gitattributes`: LF everywhere, CRLF for `.bat`
+- [x] `compile_flags.txt` for clangd, in step with `build.bat`
+- [x] `log` module: `log_info`, `log_warning`, `log_error` to stderr, `log_output` to stdout
+- [x] `main`: dispatch on the command name (`switch` on an `enum class`), usage text, non-zero
+      exit code on error
+- [x] `file` module: read a whole file into a `std::vector<uint8_t>` (`_wfopen`, UTF-8 path)
+- [x] `info` command, stub: reads the file, checks the `%PDF-` header, prints the version
+- [x] Done check: `bin\pdf.exe info samples\<sample>.pdf` prints `PDF 1.7`
+
+## Milestone 1: PDF read and write
+
+### Read
+- [x] `pdf_lexer`: tokens (numbers, strings literal and hex, names with `#xx`, keywords,
+      delimiters, comments). ISO 32000-1 §7.2
+- [x] `pdf_object`: object model (null, bool, int, real, string, name, array, dict, stream,
+      reference). §7.3
+- [x] `pdf_parser`: parse objects and `n g obj ... endobj` from tokens
+- [x] Xref: `startxref`, classic xref table, trailer, `/Prev` chain. §7.5.4–7.5.6
+- [x] `pdf_document`: open, object lookup by number with cache, catalog
+- [x] Page tree: walk `/Pages`/`/Kids`, inherited attributes (`/MediaBox`, `/Rotate`,
+      `/Resources`). §7.7.3
+- [x] `info` command, real: version, page count, page sizes and rotation
+- [x] `inflate`: zlib + Deflate decoder (stored, fixed, dynamic Huffman blocks, Adler-32).
+      RFC 1950/1951. Tests against known zlib data
+- [x] `pdf_filter`: `FlateDecode` with PNG/TIFF predictors. §7.4
+- [x] `dump` command: one object, all objects, a page's annotations, a decoded stream
+- [x] Done check (read): `dump` of the sample matches what the Python findings script showed
+      (`docs/sample-findings.md`)
+- [x] Xref streams and object streams (`/Type /XRef`, `/Type /ObjStm`). §7.5.7–7.5.8. Needed
+      for files saved by newer writers; make a test file if no sample has them
+- [x] Broken-xref recovery: rebuild the object table by scanning for `obj` when xref is wrong
+
+### Write
+- [x] `pdf_serialize`: write any object back as PDF syntax
+- [x] `deflate`: compressor (fixed Huffman is enough to start)
+- [x] `pdf_writer`: incremental update. Copy original bytes, append new/changed objects, new xref
+      section (or xref stream if the original uses one), trailer with `/Prev`. §7.5.6
+- [x] `annotate` test command: append a simple square annotation with author and dates to a
+      copy of a file
+- [ ] Done check (write): the annotated copy opens in Foxit, the annotation shows with its author
+      and date, the page is unchanged, and the original bytes are a prefix of the new file
+
+## Milestone 2: Rasterize
+
+- [x] `bitmap` module: RGBA buffer, write BMP
+- [x] `render` command: page to BMP at a given zoom (white page first)
+- [x] `pdf_content`: content stream tokenizer and operator dispatch, graphics state stack
+      (`q`/`Q`, `cm`). §8.2–8.4
+- [x] Page transform: `/MediaBox`, `/CropBox`, `/Rotate`, zoom → device pixels
+- [x] `raster`: anti-aliased path fill (non-zero and even-odd), rectangles first
+- [x] Paths: `m l c v y h re`, Bézier flattening. §8.5
+- [x] Colours: `g G rg RG k K`, DeviceGray/RGB/CMYK. §8.6
+- [x] Strokes: width, joins, caps, dashes, hairlines (minimum 1 pixel)
+- [x] Clipping: `W`/`W*`, clip masks. §8.5.4
+- [x] ExtGState: `gs` with the keys the samples use (`/CA`, `/ca`, `/LW`, ...)
+- [x] Done check (vector): sample table lines render correctly
+- [x] `font_truetype`: parse `cmap`, `loca`, `glyf`, `hmtx`, `head`; glyph outlines
+- [x] Text operators: `BT ET Tf Tm Td TD T* Tj TJ ' " Tc Tw Tz TL Ts`. §9.3–9.4
+- [x] Simple TrueType fonts with `/WinAnsiEncoding`, `/Widths`
+- [x] Type0 / `CIDFontType2` with `/Identity-H`, `/W` widths, `/CIDToGIDMap`. §9.7
+- [x] Non-embedded standard fonts: map Helvetica etc. to `C:\Windows\Fonts` (Arial ...)
+- [x] Form XObjects (`Do`), `/Matrix`, `/BBox`. §8.10
+- [x] Annotation appearance streams: draw `/AP /N` into `/Rect`. §12.5.5
+- [ ] Done check: the sample page with all its markups renders correctly next to Foxit
+      (looks right to me; the owner still has to compare it with Foxit)
+
+## Milestone 3: Viewer GUI
+
+- [x] Dear ImGui in `third-party/imgui/` (now a git submodule at v1.93.1), built at `/W0` as
+      external
+- [x] Window, D3D11 device, main loop (ImGui Win32 + DX11 backends)
+- [x] Open file (dialog and command-line argument)
+- [x] Page as texture, scroll and pan
+- [x] Zoom: scaled old texture, then re-render
+- [x] Render only the visible area at high zoom
+- [x] Page navigation for multi-page files
+- [x] Done check: the sample opens and reads comfortably at any zoom
+
+## Milestone 4: Editor core
+
+- [x] Groundwork: `ini`, `settings`, `stamp_template`, `markup` (FreeText/Ink writer with
+      appearance streams, upright on rotated pages), `pdf stamp` CLI command
+- [x] Tests for the groundwork (ini, templates, dates, markup write and read back)
+- [x] Rasterizer composites with alpha (transparent bitmaps)
+- [x] Render one annotation's appearance into its own bitmap; pages render without annotations
+- [x] Viewer: annotation layer (one texture per annotation), hit testing
+- [x] Mouse: wheel zoom at cursor, middle-drag pan, left click select, Ctrl+click add
+- [x] Editor model per document: existing vs new markups, selection, read-only toggle
+- [x] Move (drag) and delete editable markups; context menu; Delete and Escape keys
+- [x] Writer: moved existing markups (Rect + geometry + /M) and deleted ones (/Annots)
+- [x] Save (Ctrl+S) and Save As; reopen after saving
+- [x] Tabs: several documents, unsaved marker, ask before closing
+- [x] Properties window for the selected markup
+- [x] Done check: open the sample, toggle editing, move a markup, delete one, place nothing
+      else, save to a copy, reopen: the changes are there and the rest is untouched
+- [x] Redraw only when something happens (sleep in WaitMessage after a few idle frames)
+
+## Milestone 5: Tools and stamps
+
+- [x] Toolbar: Select, Text, Date, Line, Pen, editing toggle, zoom
+- [x] Text tool (type on the page), Date tool (text prefilled with today's date)
+- [x] Line tool (Line annotation) and Pen tool (freehand Ink)
+- [x] Stamps as groups of markups; Save as stamp from a selection
+- [x] Stamps panel: name, preview, keys 1-9 by order, drag to reorder, rename, delete
+- [x] Settings and stamps in `%APPDATA%\Hanko\`; Edit > Settings
+
+## Milestone 6: Windows integration
+
+- [x] Icon (`assets/hanko.ico`), resource script with icon, version info and manifest
+- [x] build.bat: rc.exe, link into both executables; window and taskbar icon
+
+## Final milestone: Move to the hanko repo
+
+- [ ] Owner creates the GitHub repo `hanko` and clones it to `D:\royal-git\hanko`
+- [ ] Move the project there, keeping git history
+- [ ] Rename the executable to `hanko.exe` (build.bat, usage text, docs)
+- [ ] Update paths in CLAUDE.md and docs; build and `test` pass in the new location
+
+## Notes
+
+Things learned while doing the tasks above.
+
+- M0: MSVC isn't on PATH here. `build.bat` finds it with vswhere and calls `vcvars64.bat`, which
+  itself needs vswhere on PATH (else it prints "'vswhere.exe' is not recognized").
+- M0: Run `build.bat` by full path or `.\build.bat` from PowerShell; `cmd /c build.bat` after
+  `Set-Location` runs in the wrong folder.
+- M0: Static CRT (`/MT`, `/MTd`) so `pdf.exe` runs without the VC++ redistributable.
+- M0: `wmain` + UTF-8 conversion: non-ASCII paths work (tested with `tëst ü\prüfung.pdf`).
+
+- M1: Test command `pdf test`: 75 checks (zlib vectors for all three block types, deflate round
+  trips, lexer, parser, serializer, PNG predictor, in-memory PDFs with an xref table, with an xref
+  stream + object stream, with a broken xref, and incremental updates of both kinds).
+- M1: Every stream in the sample (117) decodes byte-identical to Python's zlib.
+- M1: The sample uses a classic xref table, no object streams. Xref/object stream support is only
+  tested on the in-memory test files.
+- M1: Writer refuses files whose xref had to be rebuilt (their `/Prev` chain is broken) and
+  encrypted files. Revisit if a real file needs it.
+- M1: Python on Windows prints `\r\n`; strip `\r` when comparing its output in bash.
+- M1: `.clang-format` added (standard's formatting); run `clang-format -i` on `src/` after edits.
+- M1 review fixes: hybrid files (table free entries replaced by /XRefStm), unique temp file for
+  saving (GetTempFileNameW, deleted on failure), allocation caps (object numbers <= file size,
+  predictor rows <= data, cache is a map), a few bad xref offsets are fixed by scanning instead
+  of a full rebuild, `annotate` always gives the page its own inline /Annots (indirect arrays may
+  be shared between pages) and refuses if /Annots can't be read, reals keep 15 significant
+  digits, `info` prints the version even when opening fails, `dump ... stream` checks writes.
+- M1 review: identifiers renamed to the standard's no-abbreviation rule (number, generation,
+  object, document, dictionary, reference, parameters, annotation, position, arguments).
+- M1: Foxit visual check of `annotate` output still waiting for the owner.
+- M2: `pdf render <file> <page> <out.bmp> [dpi] [--no-annotations]`. The sample renders with
+  its table, Calibri text, and all 103 markups (FreeText, ink, snapshot stamp). Release build:
+  ~40 ms at 96 dpi including markups; the debug build is ~10x slower.
+- M2: Rules thinner than a pixel (filled rects and strokes) are drawn 1 pixel wide, like viewers
+  that "enhance thin lines"; the sample's 0.06 pt table lines would be invisible otherwise.
+- M2: Not drawn yet (warn once): images, shadings, patterns, Type 1 / CFF font programs
+  (substituted by a Windows font), Type 3 glyphs, transparency groups and soft masks.
+- M2: Encoding tables in `src/font/font_encoding.cpp` were generated once from cp1252 and the
+  Annex D glyph names.
+- M2: Bug found while testing: `Tf` was ignored because the operand check wanted both operands
+  to be numbers. Mixed-type operands need their own checks.
+- M2 review fixes: forms can't pop their caller's graphics states (stack floor), clip masks
+  cover only their area and are freed on Q, DeviceN up to 32 components, Indexed hival clamped,
+  render size limits (200 M pixels for `render`, int-safe page sizes, BMP < 4 GB), thin strokes
+  under non-uniform transforms drawn 1 px in device space, bounds checks in composite glyphs,
+  odd dash arrays repeat (`[3]` = 3 on 3 off), Type 3 fonts skipped with FontMatrix widths, no
+  Mac-cmap guessing for substitute fonts, `render` timing with C `clock()` (no Windows timing
+  APIs outside the allowed uses).
+- M3: Two executables: `pdf.exe` (CLI) and `pdf-gui.exe` (viewer, /SUBSYSTEM:WINDOWS). Shared code
+  compiles once; ImGui compiles at /W0 with /external:I.
+- M3: GUI test hook: `--screenshot out.bmp` (with `--zoom`, `--page`) saves the back buffer and
+  exits; checked at fit width, 40%, 500% (partial rendering), and a 3-page file with a rotated
+  page at 30% and page 2.
+- M3: Page textures: whole page if it fits 4096 x 4096, else the visible part plus up to half a
+  view on each side (always containing the visible part). After a zoom, one page re-renders per
+  frame; the others show their old texture scaled until their turn.
+- M3: `far` is a Windows macro (windef.h); don't use it as a name.
+- M3 review fixes: 4096 window centred on the visible part (wide windows re-rendered every
+  frame), no panning from the scrollbars, failed textures aren't retried every frame, long log
+  messages aren't cut at 4 KB, build.bat scans src recursively and fails on duplicate file names,
+  zero-size pages don't produce NaN scroll, per-monitor DPI (WM_DPICHANGED, GetDpiForWindow),
+  Ctrl+wheel zooms one step per whole wheel notch (touchpads).
+- Owner 2026-12-08: simple `#define` constants are fine (dev-standards cpp.md updated,
+  uncommitted there). Used for the AppData folder name, where it joins string literals.
+- M4: Pages render without annotations; every markup is its own transparent texture on top,
+  re-rendered on zoom (up to 64 per frame). Hit testing uses the markup's /Rect.
+- M4: Mouse: wheel zooms at the cursor, middle button pans, left click selects (Ctrl adds),
+  left drag moves editable selected markups, right click opens the context menu.
+- M4: GUI test options: `--allow-editing --select n --test-move dx dy --test-delete
+  --save-as out.pdf --screenshot out.bmp`. Checked: move on the rotated sample page shifts
+  /Rect by +40 on page y, sets /M, keeps /CreationDate and the original bytes; delete drops
+  the /Annots entry.
+- M4: Text markups, lines and stamps are placed in M5; M4 edits markups already in a file.
+- M4 review fixes: links/form fields/popups drawn again (in the layer, not selectable), markup
+  textures keyed by render DPI (monitor changes), closing tabs keeps the right tab selected and
+  never erases during the tab loop, moves start past the drag threshold (a click only selects),
+  only the selected tab counts as busy, Save As onto a file open in another tab is refused,
+  no Ctrl+O behind a dialog, tabs show only the `*` (no ImGui dot).
+- M5: A stamp is a name plus markups (text, ink, line) stored relative to the group's top-left
+  corner in `stamps.ini` ([stamp] then its [markup] sections). Text may hold {date}, {time},
+  {author}; Save as stamp turns today's date back into {date}. Placing centres the group on the
+  click and selects all of it, so it moves as one.
+- M5: New markups live in the tab (EditorMarkup.is_new) until saved, drawn with markup_draw: the
+  same glyph paths and strokes as the written appearance stream, so screen and file match.
+- M5: Settings dialog is under Tools > Settings (with the tools), not Edit.
+- M5: `Polyline` clashed with the wingdi.h function once d3d11.h was included next to our
+  render headers; the type is now `FlatPath`.
+- M5 GUI test options: --test-text x y text, --test-date x y, --test-line x0 y0 x1 y1,
+  --test-stamp n x y (display points on page 1), --test-save-stamp (names it "Test stamp", not
+  saved to AppData).
+- M6: `src/app.rc` holds what both exes share (icon, version info, manifest) and is included by
+  `src/cli/cli.rc` and `src/gui/gui.rc`, which set the description and file name. rc.exe runs
+  from the repo root with `/I src`, so paths in the .rc files are from the root. The viewer's
+  resources also hold the icon font (RCDATA), loaded with FontDataOwnedByAtlas = false.
+- M6: The manifest sets PerMonitorV2, so the ImGui_ImplWin32_EnableDpiAwareness call is gone.
+- M6: The icon is the red seal with 判 (han, "seal"), made with a throwaway PIL script (Yu Gothic
+  Bold) at 16-256 px; sizes under 32 px drop the inner ring and use a larger character.
+- M6: Version is in `src/version.hpp` (0.6.0); shown in `pdf help`, Help > About and the exe's
+  file properties.
+- M6: Long paths (the manifest's longPathAware) meant dropping every MAX_PATH buffer: the exe
+  folder and Windows folder grow their buffers, the file dialogs use 32768, and the save's
+  temporary file is made with CreateFileW(CREATE_NEW) instead of GetTempFileNameW.
+- M6: `small` is a Windows macro (rpcndr.h), like `far`; don't use it as a name.
