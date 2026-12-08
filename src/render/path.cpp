@@ -85,7 +85,7 @@ bool path_is_empty(const Path& path)
     return true;
 }
 
-void path_flatten(const Path& path, const Matrix& m, double tolerance, std::vector<Polyline>& out)
+void path_flatten(const Path& path, const Matrix& m, double tolerance, std::vector<FlatPath>& out)
 {
     out.clear();
     size_t point_index = 0;
@@ -97,7 +97,7 @@ void path_flatten(const Path& path, const Matrix& m, double tolerance, std::vect
         {
             case PathVerb::MOVE:
                 start = matrix_apply(m, path.points[point_index++]);
-                out.push_back(Polyline{});
+                out.push_back(FlatPath{});
                 out.back().points.push_back(start);
                 break;
 
@@ -120,7 +120,7 @@ void path_flatten(const Path& path, const Matrix& m, double tolerance, std::vect
                 out.back().closed = true;
                 // §8.5.2.1: after closing, the current point is the subpath's start; a
                 // following segment begins a new subpath from there.
-                out.push_back(Polyline{});
+                out.push_back(FlatPath{});
                 out.back().points.push_back(start);
                 break;
         }

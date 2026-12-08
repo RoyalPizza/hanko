@@ -529,9 +529,9 @@ static void test_render_review_fixes(TestRun& run)
     style.width = 1.0;
     style.dashes = { 3.0 };
     style.dash_phase = 3.0;
-    Polyline line;
+    FlatPath line;
     line.points = { { 0.0, 0.0 }, { 12.0, 0.0 } };
-    std::vector<Polyline> polygons;
+    std::vector<FlatPath> polygons;
     stroke_polylines({ line }, style, 0.1, polygons);
     double first_x = 1e9;
     for (const Point& p : polygons.empty() ? std::vector<Point>{} : polygons[0].points)

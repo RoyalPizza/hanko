@@ -139,7 +139,7 @@ void markup_draw(const Markup& markup, PdfFont& font, double pixels_per_point, B
             if (glyph != nullptr && !glyph->verbs.empty())
             {
                 Matrix m = { glyph_scale, 0.0, 0.0, -glyph_scale, pen_x, baseline };
-                std::vector<Polyline> polygons;
+                std::vector<FlatPath> polygons;
                 path_flatten(*glyph, m, DRAW_TOLERANCE, polygons);
                 raster_fill(bitmap, polygons, FillRule::NONZERO, markup.color, 1.0, clip);
             }
@@ -148,10 +148,10 @@ void markup_draw(const Markup& markup, PdfFont& font, double pixels_per_point, B
         return;
     }
 
-    std::vector<Polyline> lines;
+    std::vector<FlatPath> lines;
     for (const std::vector<Point>& stroke : markup.strokes)
     {
-        Polyline line;
+        FlatPath line;
         for (const Point& p : stroke)
         {
             line.points.push_back(
@@ -163,7 +163,7 @@ void markup_draw(const Markup& markup, PdfFont& font, double pixels_per_point, B
     style.width = std::fmax(markup.line_width * scale, 1.0);
     style.cap = LineCap::ROUND;
     style.join = LineJoin::ROUND;
-    std::vector<Polyline> polygons;
+    std::vector<FlatPath> polygons;
     stroke_polylines(lines, style, DRAW_TOLERANCE, polygons);
     raster_fill(bitmap, polygons, FillRule::NONZERO, markup.color, 1.0, clip);
 }

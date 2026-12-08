@@ -21,7 +21,9 @@ The overrides below win over the standard.
 
 ## Overrides
 - **Windows only.** `build.bat`, no `build.sh`, no platform layer.
-- **No third-party code except Dear ImGui.** We write our own PDF parser, writer, renderer, and
+- **No third-party code except Dear ImGui.** One third-party asset (owner's choice, 2026-12-08):
+  the Font Awesome 6 Free Solid icon font (`third-party/fontawesome/`, SIL OFL 1.1) for toolbar
+  icons, loaded by ImGui. Nothing else. We write our own PDF parser, writer, renderer, and
   every decoder (zlib, fonts, JPEG, ...). No PDF, compression, font, or image libraries, and no
   copying code from them. Reading published specs (ISO 32000, RFC 1950/1951, the TrueType and CFF
   specs, ITU T.81 for JPEG) is how we learn formats.
@@ -40,7 +42,8 @@ src/cli/        command-line program bin\pdf.exe: main, commands, tests
 src/gui/        viewer bin\pdf-gui.exe: gui_main, viewer, texture (Dear ImGui + D3D11)
 bin/            build output (generated, gitignored)
 obj/            .obj files (generated, gitignored)
-third-party/    imgui/ only: git submodule pinned to v1.93.1 (clone with --recursive)
+third-party/    imgui/: git submodule pinned to v1.93.1 (clone with --recursive);
+                fontawesome/: fa-solid-900.ttf 6.7.2 + LICENSE.txt (build.bat copies it to bin)
 docs/           design.md, TASKS.md, handoff.md, findings (kebab-case.md)
 samples/        real PDFs for testing. Read-only: stamp copies, never the originals
 build.bat

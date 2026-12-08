@@ -7,12 +7,15 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- Milestones 0-4 done and committed; each reviewed (code-review skill) and fixed before commit.
+- Milestones 0-5 done and committed; each reviewed (code-review skill) and fixed before commit.
 - M4 (editor core): markups as their own clickable layer, select/move/delete, read-only toggle
   for existing markups (off by default), context menu, wheel zoom + middle pan, tabs with a `*`
   for unsaved changes, Save / Save As (one incremental update), properties window, idle sleep.
-- Next: M5 tools and stamps (toolbar Text/Date/Line/Pen, stamps panel with keys 1-9, save a
-  selection as a stamp, settings dialog), then M6 Windows integration, then the repo move.
+- M5 (tools and stamps): toolbar Select/Text/Date/Line/Pen (keys V T D L P, Esc), colour and
+  sizes; stamps panel on the right (keys 1-9, preview, drag to reorder, rename, delete); stamp
+  follows the mouse; Save as stamp from the context menu; Tools > Settings (author, date format).
+  Settings and stamps in %APPDATA%\Hanko\hanko.ini / stamps.ini.
+- Next: M6 Windows integration (icon, rc, manifest), then the repo move.
 - Open owner checks: Foxit check of `annotate` (M1) and `render` (M2) output; try the viewer.
 - dev-standards cpp.md has an uncommitted edit (simple #define constants allowed) for the owner
   to review and commit.
@@ -27,10 +30,13 @@ build.bat           debug / "release" build, finds MSVC via vswhere
 compile_flags.txt   clangd flags, keep in step with build.bat
 src/cli/            pdf.exe: main (dispatch), commands (info dump annotate render test), tests
 src/gui/            pdf-gui.exe: gui_main (window, tabs, menus, toolbar, dialogs), editor (markup
-                    layer, selection, save), viewer (layout, zoom, pan), texture
-src/stamp/          stamp_template, markup (writes new markups and moves/deletes existing ones)
+                    layer, selection, tools on the page, save), tools (toolbar tools, stamps panel,
+                    settings), viewer (layout, zoom, pan), texture
+src/stamp/          stamp (stamps as groups of markups, stamps.ini), markup (fit, draw, read back,
+                    write new markups and move/delete existing ones)
 src/ini.*, src/settings.*   hand-parsed INI; settings in %APPDATA%\Hanko
 third-party/imgui/  Dear ImGui, git submodule at v1.93.1 (clone with --recursive)
+third-party/fontawesome/  icon font (fa-solid-900.ttf) and its license
 src/log.*           log_info/warning/error (stderr), log_output/_bytes (stdout)
 src/utf8.*          UTF-8 <-> UTF-16 at the Windows edge
 src/file.*          file_read_all, file_write_all (temp + MoveFileExW), file_same
@@ -55,12 +61,12 @@ docs/sample-findings.md   what the sample PDF contains and how its markups are s
 samples/            one sample PDF (ignored by git, work document)
 ```
 
-Git repo on `main`, one commit, no remote.
+Git repo on `main`, no remote.
 
 ## How to check things
 
 - `.\build.bat` (debug) or `.\build.bat release`, by full path from PowerShell.
-- `bin\pdf.exe test`: 108 checks, must all pass.
+- `bin\pdf.exe test`: 144 checks, must all pass.
 - `bin\pdf-gui.exe <file> [--zoom percent] [--page n] --screenshot out.bmp`: viewer check.
 - `bin\pdf.exe render <file> <page> <out.bmp> [dpi]`; view BMPs by converting to PNG.
 - `bin\pdf.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.
@@ -83,6 +89,9 @@ Git repo on `main`, one commit, no remote.
   until the final milestone, when the project moves to a new GitHub repo `hanko` cloned at
   `D:\royal-git\hanko` and the exe becomes `hanko.exe`.
 - Dear ImGui is a git submodule (owner's choice), not a vendored copy.
+- Toolbar icons: Font Awesome 6.7.2 Free Solid font in third-party/fontawesome (owner, 2026-12-08),
+  merged into the UI font; codepoints in src/gui/icons.hpp. build.bat copies it next to the exe;
+  M6 can embed it as a resource instead.
 - Project stays at `D:\local-git\pdf`. Standards at `D:\royal-git\dev-standards`.
 - Git: no Claude co-author line in commits. Commit only when asked.
 

@@ -21,7 +21,7 @@ struct Path
 };
 
 // A flattened subpath: straight segments only, in device space.
-struct Polyline
+struct FlatPath
 {
     std::vector<Point> points;
     bool closed = false;
@@ -44,7 +44,7 @@ bool path_is_empty(const Path& path);
 
 // Transforms the path by m and turns curves into straight segments no further than tolerance
 // (in transformed units) from the true curve.
-void path_flatten(const Path& path, const Matrix& m, double tolerance, std::vector<Polyline>& out);
+void path_flatten(const Path& path, const Matrix& m, double tolerance, std::vector<FlatPath>& out);
 
 // If the path is a single axis-aligned rectangle after transforming by m, returns true and its
 // bounds as x0 y0 x1 y1.

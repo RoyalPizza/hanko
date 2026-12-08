@@ -81,6 +81,9 @@ if errorlevel 1 exit /b 1
 
 link %LINK_FLAGS% /SUBSYSTEM:CONSOLE /OUT:bin\pdf.exe %SHARED_OBJ% %CLI_OBJ%
 if errorlevel 1 exit /b 1
+rem The toolbar icons, loaded from next to the exe.
+copy /y third-party\fontawesome\fa-solid-900.ttf bin\ >nul
+if errorlevel 1 exit /b 1
 link %LINK_FLAGS% /SUBSYSTEM:WINDOWS /OUT:bin\pdf-gui.exe %SHARED_OBJ% %GUI_OBJ% %IMGUI_OBJ% user32.lib gdi32.lib d3d11.lib dxgi.lib d3dcompiler.lib comdlg32.lib shell32.lib dwmapi.lib
 if errorlevel 1 exit /b 1
 exit /b 0

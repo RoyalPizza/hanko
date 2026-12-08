@@ -1,5 +1,7 @@
 #include "file.hpp"
 #include "gui/editor.hpp"
+#include "gui/icons.hpp"
+#include "gui/tools.hpp"
 #include "log.hpp"
 #include "render/bitmap.hpp"
 #include "utf8.hpp"
@@ -16,12 +18,16 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
 constexpr int WINDOW_WIDTH = 1280;
 constexpr int WINDOW_HEIGHT = 900;
 constexpr float UI_FONT_SIZE = 17.0f;
+constexpr float ICON_SIZE = 15.0f;
+constexpr float ICON_WIDTH = 18.0f;
+constexpr float ICON_OFFSET_Y = 0.0f;
 constexpr const wchar_t* WINDOW_CLASS = L"hanko";
 constexpr const wchar_t* APP_NAME = L"Hanko";
 constexpr const char* APP_TITLE = "Hanko";
@@ -29,6 +35,7 @@ constexpr const char* ERROR_TITLE = "Hanko";
 constexpr const char* CLOSE_TITLE = "Unsaved changes";
 constexpr const char* QUIT_TITLE = "Quit Hanko";
 constexpr float TOOLBAR_GROUP_GAP = 24.0f;
+constexpr float STAMPS_PANEL_WIDTH = 230.0f;
 constexpr float STATUS_GAP = 24.0f;
 constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before sleeping
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
@@ -64,6 +71,7 @@ struct Gui
     bool quit_confirmed = false;
     float dpi_scale = 1.0f;
     int idle_frames = 0;
+    Tools tools;
     float new_dpi_scale = 0.0f;  // set by WM_DPICHANGED, applied before the next frame
     std::string screenshot_path; // --screenshot: save the window after a few frames, then quit
     int frames_drawn = 0;
@@ -136,6 +144,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     dpi_scale = (float)GetDpiForWindow(gui.hwnd) / (float)USER_DEFAULT_SCREEN_DPI;
     setup_imgui(dpi_scale);
     gui.dpi_scale = dpi_scale;
+    tools_init(gui.tools);
     update_title();
     read_command_line();
 
@@ -202,6 +211,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     {
         editor_close(tab);
     }
+    tools_shutdown(gui.tools);
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
@@ -378,6 +388,23 @@ static void setup_imgui(float dpi_scale)
             io.Fonts->AddFontFromFileTTF(font_path.c_str(), UI_FONT_SIZE);
         }
     }
+    if (io.Fonts->Fonts.empty())
+    {
+        io.Fonts->AddFontDefault();
+    }
+    std::string icon_path = file_executable_folder() + ICON_FONT_FILE;
+    if (file_exists(icon_path))
+    {
+        ImFontConfig icons;
+        icons.MergeMode = true;
+        icons.GlyphMinAdvanceX = ICON_WIDTH; // same width for every icon, so buttons line up
+        icons.GlyphOffset.y = ICON_OFFSET_Y;
+        io.Fonts->AddFontFromFileTTF(icon_path.c_str(), ICON_SIZE, &icons);
+    }
+    else
+    {
+        log_warning("icon font %s is missing; toolbar icons won't show", icon_path.c_str());
+    }
 
     ImGui_ImplWin32_Init(gui.hwnd);
     ImGui_ImplDX11_Init(gui.device, gui.context);
@@ -425,11 +452,19 @@ static void run_frame()
     draw_toolbar();
     float status_height = ImGui::GetFrameHeight();
     ImVec2 available = ImGui::GetContentRegionAvail();
-    ImGui::BeginChild("documents", ImVec2(available.x, available.y - status_height));
+    float panel_width = STAMPS_PANEL_WIDTH * gui.dpi_scale;
+    float documents_width = available.x - panel_width;
+    ImGui::BeginChild("documents", ImVec2(documents_width, available.y - status_height));
     draw_tabs();
+    ImGui::EndChild();
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::BeginChild("stamps panel", ImVec2(panel_width, available.y - status_height),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    tools_draw_stamps_panel(gui.tools, gui.device, gui.dpi_scale);
     ImGui::EndChild();
     draw_status_bar(status_height);
     draw_dialogs();
+    tools_draw_dialogs(gui.tools);
 
     ImGui::End();
 
@@ -532,6 +567,33 @@ static void draw_menu()
         ImGui::MenuItem("Properties", nullptr, &tab->show_properties);
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Tools"))
+    {
+        struct ToolItem
+        {
+            const char* label;
+            const char* key;
+            Tool tool;
+        };
+        const ToolItem items[] = { { "Select", "V", Tool::SELECT },
+                                   { "Text", "T", Tool::TEXT },
+                                   { "Date", "D", Tool::DATE },
+                                   { "Line", "L", Tool::LINE },
+                                   { "Pen", "P", Tool::PEN } };
+        for (const ToolItem& item : items)
+        {
+            if (ImGui::MenuItem(item.label, item.key, gui.tools.tool == item.tool))
+            {
+                tools_select(gui.tools, item.tool);
+            }
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Settings..."))
+        {
+            gui.tools.show_settings = true;
+        }
+        ImGui::EndMenu();
+    }
 
     if (ImGui::BeginMenu("View", open))
     {
@@ -593,41 +655,62 @@ static void draw_toolbar()
     ImGuiStyle& style = ImGui::GetStyle();
     ImGui::SetCursorPos(ImVec2(style.ItemSpacing.x, ImGui::GetCursorPosY() + style.ItemSpacing.y));
 
-    if (ImGui::Button("Open"))
+    if (ImGui::Button(ICON_OPEN))
     {
         open_file_dialog();
     }
+    ImGui::SetItemTooltip("Open (Ctrl+O)");
     ImGui::SameLine();
     ImGui::BeginDisabled(!open || !tab->dirty);
-    if (ImGui::Button("Save"))
+    if (ImGui::Button(ICON_SAVE))
     {
         save_tab(*tab, false);
     }
     ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Save (Ctrl+S)");
+
+    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    tools_draw_toolbar(gui.tools);
 
     ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
     ImGui::BeginDisabled(!open);
-    if (ImGui::Button("-"))
+    if (ImGui::Button(ICON_ZOOM_OUT))
     {
         tab->viewer.zoom_request = ZoomRequest::STEP_OUT;
     }
+    ImGui::SetItemTooltip("Zoom out (or the mouse wheel)");
     ImGui::SameLine();
     ImGui::Text("%d%%", open ? viewer_zoom_percent(tab->viewer) : 100);
     ImGui::SameLine();
-    if (ImGui::Button("+"))
+    if (ImGui::Button(ICON_ZOOM_IN))
     {
         tab->viewer.zoom_request = ZoomRequest::STEP_IN;
     }
+    ImGui::SetItemTooltip("Zoom in (or the mouse wheel)");
     ImGui::SameLine();
-    if (ImGui::Button("Fit width"))
+    if (ImGui::Button(ICON_FIT_WIDTH))
     {
         tab->viewer.zoom_request = ZoomRequest::FIT_WIDTH;
     }
+    ImGui::SetItemTooltip("Fit width");
 
     ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
     bool unused = false;
-    ImGui::Checkbox("Allow editing existing markups", open ? &tab->allow_editing : &unused);
+    bool* allow = open ? &tab->allow_editing : &unused;
+    if (ImGui::Button(*allow ? ICON_UNLOCKED " Existing markups editable"
+                             : ICON_LOCKED " Existing markups locked"))
+    {
+        *allow = !*allow;
+    }
+    ImGui::SetItemTooltip("Markups already in the file are read-only unless this is unlocked");
     ImGui::EndDisabled();
+
+    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    if (ImGui::Button(ICON_SETTINGS))
+    {
+        gui.tools.show_settings = true;
+    }
+    ImGui::SetItemTooltip("Settings: author and date format");
     ImGui::Dummy(ImVec2(0.0f, style.ItemSpacing.y));
 }
 
@@ -659,7 +742,7 @@ static void draw_tabs()
                 gui.active = (int)i;
                 update_title();
             }
-            editor_draw(tab, gui.device);
+            editor_draw(tab, gui.tools, gui.device);
             ImGui::EndTabItem();
         }
         if (!keep)
@@ -812,6 +895,7 @@ static void handle_shortcuts()
     {
         return;
     }
+    tools_handle_keys(gui.tools);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O))
     {
         open_file_dialog();
@@ -911,6 +995,7 @@ static void open_file(const std::string& path)
 // returns false if saving fails or is cancelled.
 static bool save_tab(DocumentTab& tab, bool choose_file)
 {
+    editor_finish_input(tab, gui.tools);
     std::string path = tab.viewer.path;
     if (choose_file && !save_file_dialog(path))
     {
@@ -1039,8 +1124,9 @@ static void update_title()
 }
 
 // pdf-gui.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]
-// [--test-move dx dy] [--test-delete] [--save-as out.pdf] [--screenshot out.bmp]. All but the
-// file are for checking the GUI without a person.
+// [--test-move dx dy] [--test-delete] [--test-text x y text] [--test-date x y]
+// [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-save-stamp] [--save-as out.pdf]
+// [--screenshot out.bmp]. All but the file are for checking the GUI without a person.
 static void read_command_line()
 {
     int count = 0;
@@ -1058,6 +1144,9 @@ static void read_command_line()
     double move_x = 0.0;
     double move_y = 0.0;
     bool delete_selected = false;
+    // --test-text/--test-date/--test-line/--test-stamp in order: the option, then its values.
+    std::vector<std::vector<std::string>> places;
+    bool save_stamp = false;
     std::string save_as;
     for (int i = 1; i < count; i++)
     {
@@ -1088,6 +1177,30 @@ static void read_command_line()
         if (argument == "--test-delete")
         {
             delete_selected = true;
+            continue;
+        }
+        if (argument == "--test-save-stamp")
+        {
+            save_stamp = true;
+            continue;
+        }
+        // Placements: the option and its values, kept as text and run after opening.
+        int values = argument == "--test-text"    ? 3
+                     : argument == "--test-date"  ? 2
+                     : argument == "--test-line"  ? 4
+                     : argument == "--test-stamp" ? 3
+                                                  : -1;
+        if (values > 0 && i + values < count)
+        {
+            std::vector<std::string> place = { argument };
+            for (int k = 1; k <= values; k++)
+            {
+                std::string value;
+                utf8_from_wide(arguments[i + k], value);
+                place.push_back(value);
+            }
+            places.push_back(place);
+            i += values;
             continue;
         }
         if (argument == "--save-as" && i + 1 < count)
@@ -1166,6 +1279,46 @@ static void read_command_line()
     if (delete_selected)
     {
         editor_delete_selected(*tab);
+    }
+
+    // Placements on page 1, in display points; the same calls the tools make.
+    for (const std::vector<std::string>& place : places)
+    {
+        const std::string& option = place[0];
+        // --test-text ends with its text; every other value is a number.
+        size_t number_count = option == "--test-text" ? place.size() - 2 : place.size() - 1;
+        std::vector<double> numbers;
+        for (size_t k = 1; k <= number_count; k++)
+        {
+            numbers.push_back(atof(place[k].c_str()));
+        }
+        std::string text = option == "--test-text" ? place.back() : "";
+        if (option == "--test-text" && numbers.size() >= 2)
+        {
+            editor_place_text(*tab, gui.tools, 0, numbers[0], numbers[1], text, "Text");
+        }
+        else if (option == "--test-date" && numbers.size() >= 2)
+        {
+            editor_place_date(*tab, gui.tools, 0, numbers[0], numbers[1]);
+        }
+        else if (option == "--test-line" && numbers.size() >= 4)
+        {
+            editor_place_line(*tab, gui.tools, 0, numbers[0], numbers[1], numbers[2], numbers[3]);
+        }
+        else if (option == "--test-stamp" && numbers.size() >= 3)
+        {
+            editor_place_stamp(*tab, gui.tools, (int)numbers[0] - 1, 0, numbers[1], numbers[2]);
+        }
+    }
+    if (save_stamp && editor_save_selection_as_stamp(*tab, gui.tools))
+    {
+        // Named without asking, so the run doesn't wait for a person.
+        Stamp stamp;
+        stamp_from_markups("Test stamp", gui.tools.stamp_source, gui.tools.settings, time(nullptr),
+                           stamp);
+        gui.tools.stamps.push_back(stamp);
+        gui.tools.naming_stamp = false;
+        gui.tools.previews_scale = 0.0;
     }
     if (!save_as.empty() && !editor_save(*tab, save_as))
     {

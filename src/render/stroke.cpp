@@ -8,23 +8,23 @@ constexpr int MIN_CIRCLE_SEGMENTS = 8;
 constexpr int MAX_CIRCLE_SEGMENTS = 128;
 constexpr int MAX_DASHES = 100000;
 
-static void apply_dashes(const Polyline& line, const StrokeStyle& style,
-                         std::vector<Polyline>& pieces);
-static void stroke_one(const Polyline& line, const StrokeStyle& style, double tolerance,
-                       std::vector<Polyline>& polygons);
-static void add_segment(Point from, Point to, double half_width, std::vector<Polyline>& polygons);
+static void apply_dashes(const FlatPath& line, const StrokeStyle& style,
+                         std::vector<FlatPath>& pieces);
+static void stroke_one(const FlatPath& line, const StrokeStyle& style, double tolerance,
+                       std::vector<FlatPath>& polygons);
+static void add_segment(Point from, Point to, double half_width, std::vector<FlatPath>& polygons);
 static void add_join(Point corner, Point before, Point after, const StrokeStyle& style,
-                     double tolerance, std::vector<Polyline>& polygons);
+                     double tolerance, std::vector<FlatPath>& polygons);
 static void add_cap(Point end, Point direction_from, const StrokeStyle& style, double tolerance,
-                    std::vector<Polyline>& polygons);
+                    std::vector<FlatPath>& polygons);
 static void add_circle(Point center, double radius, double tolerance,
-                       std::vector<Polyline>& polygons);
-static void add_polygon(std::vector<Point> points, std::vector<Polyline>& polygons);
+                       std::vector<FlatPath>& polygons);
+static void add_polygon(std::vector<Point> points, std::vector<FlatPath>& polygons);
 static Point normal(Point from, Point to, double length);
 static double distance(Point a, Point b);
 
-void stroke_polylines(const std::vector<Polyline>& lines, const StrokeStyle& style,
-                      double tolerance, std::vector<Polyline>& polygons)
+void stroke_polylines(const std::vector<FlatPath>& lines, const StrokeStyle& style,
+                      double tolerance, std::vector<FlatPath>& polygons)
 {
     polygons.clear();
     if (style.width <= 0.0)
@@ -32,7 +32,7 @@ void stroke_polylines(const std::vector<Polyline>& lines, const StrokeStyle& sty
         return;
     }
 
-    for (const Polyline& line : lines)
+    for (const FlatPath& line : lines)
     {
         if (style.dashes.empty())
         {
@@ -40,9 +40,9 @@ void stroke_polylines(const std::vector<Polyline>& lines, const StrokeStyle& sty
             continue;
         }
 
-        std::vector<Polyline> pieces;
+        std::vector<FlatPath> pieces;
         apply_dashes(line, style, pieces);
-        for (const Polyline& piece : pieces)
+        for (const FlatPath& piece : pieces)
         {
             stroke_one(piece, style, tolerance, polygons);
         }
@@ -51,8 +51,8 @@ void stroke_polylines(const std::vector<Polyline>& lines, const StrokeStyle& sty
 
 // §8.4.3.6: walk along the line, switching between drawn and skipped lengths. The pattern
 // restarts at every subpath.
-static void apply_dashes(const Polyline& line, const StrokeStyle& style,
-                         std::vector<Polyline>& pieces)
+static void apply_dashes(const FlatPath& line, const StrokeStyle& style,
+                         std::vector<FlatPath>& pieces)
 {
     // An odd-length array repeats to make on/off pairs: [3] means 3 on, 3 off.
     std::vector<double> dashes = style.dashes;
@@ -97,7 +97,7 @@ static void apply_dashes(const Polyline& line, const StrokeStyle& style,
     double remaining = dashes[index] - phase;
     bool drawing = index % 2 == 0;
 
-    Polyline current;
+    FlatPath current;
     if (drawing && !points.empty())
     {
         current.points.push_back(points.front());
@@ -143,8 +143,8 @@ static void apply_dashes(const Polyline& line, const StrokeStyle& style,
     }
 }
 
-static void stroke_one(const Polyline& line, const StrokeStyle& style, double tolerance,
-                       std::vector<Polyline>& polygons)
+static void stroke_one(const FlatPath& line, const StrokeStyle& style, double tolerance,
+                       std::vector<FlatPath>& polygons)
 {
     // Drop repeated points: they have no direction.
     std::vector<Point> points;
@@ -210,7 +210,7 @@ static void stroke_one(const Polyline& line, const StrokeStyle& style, double to
     add_cap(points[count - 1], points[count - 2], style, tolerance, polygons);
 }
 
-static void add_segment(Point from, Point to, double half_width, std::vector<Polyline>& polygons)
+static void add_segment(Point from, Point to, double half_width, std::vector<FlatPath>& polygons)
 {
     Point n = normal(from, to, half_width);
     add_polygon({ { from.x + n.x, from.y + n.y },
@@ -223,7 +223,7 @@ static void add_segment(Point from, Point to, double half_width, std::vector<Pol
 // The two segment rectangles leave a wedge-shaped gap on the outside of the corner; the join
 // fills it (§8.4.3.4).
 static void add_join(Point corner, Point before, Point after, const StrokeStyle& style,
-                     double tolerance, std::vector<Polyline>& polygons)
+                     double tolerance, std::vector<FlatPath>& polygons)
 {
     double half_width = style.width / 2.0;
     if (style.join == LineJoin::ROUND)
@@ -274,7 +274,7 @@ static void add_join(Point corner, Point before, Point after, const StrokeStyle&
 // §8.4.3.3: butt ends at the point, round adds a half circle, square extends by half the
 // width.
 static void add_cap(Point end, Point direction_from, const StrokeStyle& style, double tolerance,
-                    std::vector<Polyline>& polygons)
+                    std::vector<FlatPath>& polygons)
 {
     double half_width = style.width / 2.0;
     if (style.cap == LineCap::ROUND)
@@ -299,7 +299,7 @@ static void add_cap(Point end, Point direction_from, const StrokeStyle& style, d
 }
 
 static void add_circle(Point center, double radius, double tolerance,
-                       std::vector<Polyline>& polygons)
+                       std::vector<FlatPath>& polygons)
 {
     // Enough segments that the chord stays within tolerance of the arc.
     int segments = MIN_CIRCLE_SEGMENTS;
@@ -329,7 +329,7 @@ static void add_circle(Point center, double radius, double tolerance,
 
 // Every polygon is stored with positive signed area, so overlapping pieces add up instead of
 // cancelling under the nonzero rule.
-static void add_polygon(std::vector<Point> points, std::vector<Polyline>& polygons)
+static void add_polygon(std::vector<Point> points, std::vector<FlatPath>& polygons)
 {
     double area = 0.0;
     for (size_t i = 0; i < points.size(); i++)
@@ -344,7 +344,7 @@ static void add_polygon(std::vector<Point> points, std::vector<Polyline>& polygo
         points = reversed;
     }
 
-    Polyline polygon;
+    FlatPath polygon;
     polygon.points = points;
     polygon.closed = true;
     polygons.push_back(polygon);

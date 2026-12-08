@@ -239,7 +239,7 @@ static double number_at(const std::vector<PdfObject>& operands, size_t index);
 static bool have_numbers(const std::vector<PdfObject>& operands, size_t count);
 static Clip current_clip(const Renderer& renderer);
 static void paint_path(Renderer& renderer, bool fill, FillRule rule, bool stroke);
-static void fill_polygons(Renderer& renderer, const std::vector<Polyline>& polygons, FillRule rule,
+static void fill_polygons(Renderer& renderer, const std::vector<FlatPath>& polygons, FillRule rule,
                           Color color, double alpha);
 static void stroke_device(Renderer& renderer, const Path& path, const Matrix& m, Color color,
                           double alpha);
@@ -943,7 +943,7 @@ static void paint_path(Renderer& renderer, bool fill, FillRule rule, bool stroke
     GraphicsState& state = renderer.state;
     if (fill && !path_is_empty(renderer.path))
     {
-        std::vector<Polyline> polygons;
+        std::vector<FlatPath> polygons;
         double rect[4];
         if (path_as_rect(renderer.path, state.ctm, rect))
         {
@@ -958,7 +958,7 @@ static void paint_path(Renderer& renderer, bool fill, FillRule rule, bool stroke
                     rect[axis + 2] = middle + MIN_LINE_PIXELS / 2.0;
                 }
             }
-            Polyline box;
+            FlatPath box;
             box.points = { { rect[0], rect[1] },
                            { rect[2], rect[1] },
                            { rect[2], rect[3] },
@@ -998,7 +998,7 @@ static void paint_path(Renderer& renderer, bool fill, FillRule rule, bool stroke
     path_clear(renderer.path);
 }
 
-static void fill_polygons(Renderer& renderer, const std::vector<Polyline>& polygons, FillRule rule,
+static void fill_polygons(Renderer& renderer, const std::vector<FlatPath>& polygons, FillRule rule,
                           Color color, double alpha)
 {
     raster_fill(*renderer.bitmap, polygons, rule, color, alpha, current_clip(renderer));
@@ -1017,8 +1017,8 @@ static void stroke_device(Renderer& renderer, const Path& path, const Matrix& m,
 
     const StrokeStyle& user_style = renderer.state.stroke;
     double scale = matrix_scale(m);
-    std::vector<Polyline> lines;
-    std::vector<Polyline> polygons;
+    std::vector<FlatPath> lines;
+    std::vector<FlatPath> polygons;
     StrokeStyle style = user_style;
 
     bool thin = user_style.width * matrix_min_scale(m) < MIN_LINE_PIXELS;
@@ -1038,7 +1038,7 @@ static void stroke_device(Renderer& renderer, const Path& path, const Matrix& m,
         path_flatten(path, Matrix{}, FLATTEN_TOLERANCE / scale, lines);
         style.width = user_style.width;
         stroke_polylines(lines, style, FLATTEN_TOLERANCE / scale, polygons);
-        for (Polyline& polygon : polygons)
+        for (FlatPath& polygon : polygons)
         {
             for (Point& p : polygon.points)
             {
@@ -1064,7 +1064,7 @@ static void apply_clip(Renderer& renderer)
         return;
     }
 
-    std::vector<Polyline> polygons;
+    std::vector<FlatPath> polygons;
     path_flatten(renderer.path, state.ctm, FLATTEN_TOLERANCE, polygons);
     ClipMask mask;
     raster_clip_mask(renderer.bitmap->width, renderer.bitmap->height, polygons, renderer.clip_rule,
@@ -1267,7 +1267,7 @@ static void draw_glyph(Renderer& renderer, const Path& glyph)
     bool stroke = mode == 1 || mode == 2 || mode == 5 || mode == 6;
     if (fill)
     {
-        std::vector<Polyline> polygons;
+        std::vector<FlatPath> polygons;
         path_flatten(glyph, to_device, FLATTEN_TOLERANCE, polygons);
         fill_polygons(renderer, polygons, FillRule::NONZERO, state.fill_color, state.fill_alpha);
     }

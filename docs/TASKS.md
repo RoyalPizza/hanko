@@ -106,12 +106,12 @@ next. Milestones are described in `design.md`.
 
 ## Milestone 5: Tools and stamps
 
-- [ ] Toolbar: Select, Text, Date, Line, Pen, editing toggle, zoom
-- [ ] Text tool (type on the page), Date tool (text prefilled with today's date)
-- [ ] Line tool (Line annotation) and Pen tool (freehand Ink)
-- [ ] Stamps as groups of markups; Save as stamp from a selection
-- [ ] Stamps panel: name, preview, keys 1-9 by order, drag to reorder, rename, delete
-- [ ] Settings and stamps in `%APPDATA%\Hanko\`; Edit > Settings
+- [x] Toolbar: Select, Text, Date, Line, Pen, editing toggle, zoom
+- [x] Text tool (type on the page), Date tool (text prefilled with today's date)
+- [x] Line tool (Line annotation) and Pen tool (freehand Ink)
+- [x] Stamps as groups of markups; Save as stamp from a selection
+- [x] Stamps panel: name, preview, keys 1-9 by order, drag to reorder, rename, delete
+- [x] Settings and stamps in `%APPDATA%\Hanko\`; Edit > Settings
 
 ## Milestone 6: Windows integration
 
@@ -203,3 +203,15 @@ Things learned while doing the tasks above.
   never erases during the tab loop, moves start past the drag threshold (a click only selects),
   only the selected tab counts as busy, Save As onto a file open in another tab is refused,
   no Ctrl+O behind a dialog, tabs show only the `*` (no ImGui dot).
+- M5: A stamp is a name plus markups (text, ink, line) stored relative to the group's top-left
+  corner in `stamps.ini` ([stamp] then its [markup] sections). Text may hold {date}, {time},
+  {author}; Save as stamp turns today's date back into {date}. Placing centres the group on the
+  click and selects all of it, so it moves as one.
+- M5: New markups live in the tab (EditorMarkup.is_new) until saved, drawn with markup_draw: the
+  same glyph paths and strokes as the written appearance stream, so screen and file match.
+- M5: Settings dialog is under Tools > Settings (with the tools), not Edit.
+- M5: `Polyline` clashed with the wingdi.h function once d3d11.h was included next to our
+  render headers; the type is now `FlatPath`.
+- M5 GUI test options: --test-text x y text, --test-date x y, --test-line x0 y0 x1 y1,
+  --test-stamp n x y (display points on page 1), --test-save-stamp (names it "Test stamp", not
+  saved to AppData).

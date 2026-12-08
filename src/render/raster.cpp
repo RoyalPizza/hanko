@@ -11,14 +11,14 @@ struct Coverage
     std::vector<float> cells; // (width + 2) per row
 };
 
-static bool compute_coverage(const std::vector<Polyline>& polygons, const IntRect& limit,
+static bool compute_coverage(const std::vector<FlatPath>& polygons, const IntRect& limit,
                              FillRule rule, Coverage& coverage, std::vector<float>& row_values);
 static void add_edge(Coverage& coverage, Point from, Point to);
 static void add_piece(Coverage& coverage, int row, double xa, double xb, double dy);
 static float coverage_from_winding(float winding, FillRule rule);
 static double mask_value(const Clip& clip, int x, int y);
 
-void raster_fill(Bitmap& bitmap, const std::vector<Polyline>& polygons, FillRule rule, Color color,
+void raster_fill(Bitmap& bitmap, const std::vector<FlatPath>& polygons, FillRule rule, Color color,
                  double alpha, const Clip& clip)
 {
     IntRect limit = rect_intersect(clip.rect, IntRect{ 0, 0, bitmap.width, bitmap.height });
@@ -63,7 +63,7 @@ void raster_fill(Bitmap& bitmap, const std::vector<Polyline>& polygons, FillRule
     }
 }
 
-void raster_clip_mask(int width, int height, const std::vector<Polyline>& polygons, FillRule rule,
+void raster_clip_mask(int width, int height, const std::vector<FlatPath>& polygons, FillRule rule,
                       const Clip& clip, std::vector<uint8_t>& mask, IntRect& rect)
 {
     mask.clear();
@@ -109,14 +109,14 @@ bool rect_is_empty(const IntRect& r)
 
 // Fills row_values with coverage 0..1 for every pixel of coverage.rect, row by row. Returns
 // false if the shape doesn't touch limit.
-static bool compute_coverage(const std::vector<Polyline>& polygons, const IntRect& limit,
+static bool compute_coverage(const std::vector<FlatPath>& polygons, const IntRect& limit,
                              FillRule rule, Coverage& coverage, std::vector<float>& row_values)
 {
     double min_x = 1e300;
     double min_y = 1e300;
     double max_x = -1e300;
     double max_y = -1e300;
-    for (const Polyline& polygon : polygons)
+    for (const FlatPath& polygon : polygons)
     {
         for (const Point& p : polygon.points)
         {
@@ -147,7 +147,7 @@ static bool compute_coverage(const std::vector<Polyline>& polygons, const IntRec
     coverage.width = width;
     coverage.cells.assign((size_t)(width + 2) * (size_t)height, 0.0f);
 
-    for (const Polyline& polygon : polygons)
+    for (const FlatPath& polygon : polygons)
     {
         size_t count = polygon.points.size();
         for (size_t i = 0; i < count; i++)

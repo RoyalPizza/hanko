@@ -33,5 +33,5 @@ struct StrokeStyle
 
 // Polygons covering the stroke of every polyline, all wound the same way so a nonzero fill
 // draws their union. tolerance is the largest allowed error for round parts.
-void stroke_polylines(const std::vector<Polyline>& lines, const StrokeStyle& style,
-                      double tolerance, std::vector<Polyline>& polygons);
+void stroke_polylines(const std::vector<FlatPath>& lines, const StrokeStyle& style,
+                      double tolerance, std::vector<FlatPath>& polygons);

@@ -41,12 +41,12 @@ struct Clip
 };
 
 // Fills the polygons (each implicitly closed) with color at the given opacity (0..1).
-void raster_fill(Bitmap& bitmap, const std::vector<Polyline>& polygons, FillRule rule, Color color,
+void raster_fill(Bitmap& bitmap, const std::vector<FlatPath>& polygons, FillRule rule, Color color,
                  double alpha, const Clip& clip);
 
 // Makes a new mask of the polygons' coverage intersected with clip, covering only rect: the part
 // of clip.rect (and of the width x height bitmap) the polygons touch.
-void raster_clip_mask(int width, int height, const std::vector<Polyline>& polygons, FillRule rule,
+void raster_clip_mask(int width, int height, const std::vector<FlatPath>& polygons, FillRule rule,
                       const Clip& clip, std::vector<uint8_t>& mask, IntRect& rect);
 
 // Intersection of two pixel rectangles (may be empty: x1 <= x0 or y1 <= y0).
