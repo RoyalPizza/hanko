@@ -86,6 +86,32 @@ void utf8_decode(std::string_view text, std::vector<uint32_t>& out)
     }
 }
 
+void utf8_append(uint32_t code_point, std::string& out)
+{
+    if (code_point < 0x80)
+    {
+        out += (char)code_point;
+    }
+    else if (code_point < 0x800)
+    {
+        out += (char)(0xC0 | (code_point >> 6));
+        out += (char)(0x80 | (code_point & 0x3F));
+    }
+    else if (code_point < 0x10000)
+    {
+        out += (char)(0xE0 | (code_point >> 12));
+        out += (char)(0x80 | ((code_point >> 6) & 0x3F));
+        out += (char)(0x80 | (code_point & 0x3F));
+    }
+    else
+    {
+        out += (char)(0xF0 | (code_point >> 18));
+        out += (char)(0x80 | ((code_point >> 12) & 0x3F));
+        out += (char)(0x80 | ((code_point >> 6) & 0x3F));
+        out += (char)(0x80 | (code_point & 0x3F));
+    }
+}
+
 bool utf8_to_wide(std::string_view text, std::vector<wchar_t>& out)
 {
     out.clear();

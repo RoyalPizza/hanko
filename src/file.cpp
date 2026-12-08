@@ -10,7 +10,7 @@
 #include <system_error>
 
 constexpr const wchar_t* TEMPORARY_PREFIX = L"pdf";
-constexpr const char* APP_FOLDER_NAME = "Hanko";
+#define APP_FOLDER_NAME "Hanko"
 
 static FILE* file_open(const std::string& path, const wchar_t* mode);
 
@@ -139,7 +139,7 @@ std::string file_app_data_folder()
     {
         return file_executable_folder();
     }
-    folder += std::string("\\") + APP_FOLDER_NAME + "\\";
+    folder += "\\" APP_FOLDER_NAME "\\";
 
     std::vector<wchar_t> wide_folder;
     std::error_code error;

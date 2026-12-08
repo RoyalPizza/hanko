@@ -24,6 +24,13 @@ void bitmap_create(Bitmap& bitmap, int width, int height, uint8_t r, uint8_t g, 
     }
 }
 
+void bitmap_create_transparent(Bitmap& bitmap, int width, int height)
+{
+    bitmap.width = width;
+    bitmap.height = height;
+    bitmap.pixels.assign((size_t)width * (size_t)height * 4, 0);
+}
+
 // BITMAPFILEHEADER + BITMAPINFOHEADER, then BGR rows bottom to top, each padded to 4 bytes.
 bool bitmap_write_bmp(const Bitmap& bitmap, const std::string& path)
 {

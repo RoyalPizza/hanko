@@ -90,13 +90,13 @@ next. Milestones are described in `design.md`.
 - [x] Groundwork: `ini`, `settings`, `stamp_template`, `markup` (FreeText/Ink writer with
       appearance streams, upright on rotated pages), `pdf stamp` CLI command
 - [x] Tests for the groundwork (ini, templates, dates, markup write and read back)
-- [ ] Rasterizer composites with alpha (transparent bitmaps)
-- [ ] Render one annotation's appearance into its own bitmap; pages render without annotations
+- [x] Rasterizer composites with alpha (transparent bitmaps)
+- [x] Render one annotation's appearance into its own bitmap; pages render without annotations
 - [ ] Viewer: annotation layer (one texture per annotation), hit testing
 - [ ] Mouse: wheel zoom at cursor, middle-drag pan, left click select, Ctrl+click add
 - [ ] Editor model per document: existing vs new markups, selection, read-only toggle
 - [ ] Move (drag) and delete editable markups; context menu; Delete and Escape keys
-- [ ] Writer: moved existing markups (Rect + geometry + /M) and deleted ones (/Annots)
+- [x] Writer: moved existing markups (Rect + geometry + /M) and deleted ones (/Annots)
 - [ ] Save (Ctrl+S) and Save As; reopen after saving
 - [ ] Tabs: several documents, unsaved marker, ask before closing
 - [ ] Properties window for the selected markup
@@ -186,3 +186,5 @@ Things learned while doing the tasks above.
   messages aren't cut at 4 KB, build.bat scans src recursively and fails on duplicate file names,
   zero-size pages don't produce NaN scroll, per-monitor DPI (WM_DPICHANGED, GetDpiForWindow),
   Ctrl+wheel zooms one step per whole wheel notch (touchpads).
+- Owner 2026-12-08: simple `#define` constants are fine (dev-standards cpp.md updated,
+  uncommitted there). Used for the AppData folder name, where it joins string literals.

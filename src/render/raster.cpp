@@ -44,12 +44,21 @@ void raster_fill(Bitmap& bitmap, const std::vector<Polyline>& polygons, FillRule
                 continue;
             }
 
+            // "Source over" with straight alpha: on an opaque pixel this is a plain blend, on
+            // a transparent one (an annotation layer) the alpha grows with the coverage.
             uint8_t* pixel = &pixels[(size_t)x * 4];
+            double below = pixel[3] / 255.0;
+            double result = a + below * (1.0 - a);
+            if (result <= 0.0)
+            {
+                continue;
+            }
             for (int channel = 0; channel < 3; channel++)
             {
-                double value = pixel[channel] + (source[channel] - pixel[channel]) * a;
+                double value = (source[channel] * a + pixel[channel] * below * (1.0 - a)) / result;
                 pixel[channel] = (uint8_t)(value + 0.5);
             }
+            pixel[3] = (uint8_t)(result * 255.0 + 0.5);
         }
     }
 }

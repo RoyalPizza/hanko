@@ -24,6 +24,7 @@ constexpr int TEXT_MODE_CLIP_ONLY = 7;
 constexpr int MAX_COLOR_COMPONENTS = 32; // §8.6.6.5: DeviceN allows up to 32 colorants
 constexpr int MAX_INDEXED_HIGH = 255;
 constexpr int MAX_PAGE_PIXELS = 1 << 24; // per side
+constexpr int64_t MAX_ANNOTATION_PIXELS = 64LL * 1024 * 1024;
 
 enum class ColorSpaceKind
 {
@@ -264,6 +265,9 @@ static void draw_form(Renderer& renderer, const PdfObject& form,
                       const PdfObject& parent_resources);
 static void skip_inline_image(PdfLexer& lexer);
 static void draw_annotations(Renderer& renderer, const PdfPage& page, const Matrix& page_matrix);
+static void draw_annotation(Renderer& renderer, const PdfObject& annotation_object,
+                            const Matrix& page_matrix);
+static bool annotation_visible(PdfDocument& document, const PdfObject& annotation);
 static bool read_rect(PdfDocument& document, const PdfObject* object, double rect[4]);
 static void push_state(Renderer& renderer);
 static void pop_state(Renderer& renderer);
@@ -346,6 +350,95 @@ void pdf_render_page(PdfDocument& document, RenderCache& cache, size_t page_inde
     {
         draw_annotations(renderer, page, page_matrix);
     }
+}
+
+void pdf_page_annotations(PdfDocument& document, size_t page_index,
+                          std::vector<PdfAnnotation>& out)
+{
+    out.clear();
+    if (page_index >= document.pages.size())
+    {
+        return;
+    }
+    const PdfPage& page = document.pages[page_index];
+    const PdfObject* page_object = pdf_document_get(document, page.number);
+    const PdfObject* annotations = pdf_dictionary_get_resolved(document, *page_object, "Annots");
+    if (annotations->type != PdfType::ARRAY)
+    {
+        return;
+    }
+
+    for (const PdfObject& item : annotations->items)
+    {
+        const PdfObject* annotation = pdf_resolve(document, &item);
+        double rect[4];
+        if (annotation->type != PdfType::DICTIONARY ||
+            !annotation_visible(document, *annotation) ||
+            !read_rect(document, pdf_dictionary_get(*annotation, "Rect"), rect))
+        {
+            continue;
+        }
+
+        PdfAnnotation entry;
+        entry.object = annotation;
+        if (item.type == PdfType::REFERENCE)
+        {
+            entry.number = item.reference_number;
+            entry.generation = item.reference_generation;
+        }
+        entry.rect = { rect[0], rect[1], rect[2], rect[3] };
+        out.push_back(entry);
+    }
+}
+
+void pdf_render_annotation(PdfDocument& document, RenderCache& cache, size_t page_index,
+                           const PdfObject& annotation, double dpi, Bitmap& bitmap, IntRect& area)
+{
+    bitmap_create_transparent(bitmap, 0, 0);
+    area = IntRect{};
+    double rect[4];
+    if (page_index >= document.pages.size() ||
+        !read_rect(document, pdf_dictionary_get(annotation, "Rect"), rect))
+    {
+        return;
+    }
+
+    // The annotation's pixels: its /Rect on the page, one pixel extra for anti-aliased edges.
+    Matrix page_matrix = pdf_render_page_matrix(document.pages[page_index], dpi);
+    Point corners[4] = {
+        { rect[0], rect[1] }, { rect[2], rect[1] }, { rect[0], rect[3] }, { rect[2], rect[3] }
+    };
+    double min_x = 1e300;
+    double min_y = 1e300;
+    double max_x = -1e300;
+    double max_y = -1e300;
+    for (Point corner : corners)
+    {
+        Point p = matrix_apply(page_matrix, corner);
+        min_x = std::fmin(min_x, p.x);
+        min_y = std::fmin(min_y, p.y);
+        max_x = std::fmax(max_x, p.x);
+        max_y = std::fmax(max_y, p.y);
+    }
+    area = { (int)std::floor(min_x) - 1, (int)std::floor(min_y) - 1, (int)std::ceil(max_x) + 1,
+             (int)std::ceil(max_y) + 1 };
+    int width = area.x1 - area.x0;
+    int height = area.y1 - area.y0;
+    if (width <= 0 || height <= 0 || (int64_t)width * height > MAX_ANNOTATION_PIXELS)
+    {
+        area = IntRect{};
+        return;
+    }
+
+    bitmap_create_transparent(bitmap, width, height);
+    Matrix matrix = matrix_multiply(page_matrix, matrix_translate(-area.x0, -area.y0));
+    Renderer renderer;
+    renderer.document = &document;
+    renderer.cache = &cache;
+    renderer.bitmap = &bitmap;
+    renderer.state.ctm = matrix;
+    renderer.state.clip_rect = IntRect{ 0, 0, width, height };
+    draw_annotation(renderer, annotation, matrix);
 }
 
 // §7.8.2: the page's content is one stream or an array of streams joined together.
@@ -1543,22 +1636,31 @@ static void draw_annotations(Renderer& renderer, const PdfPage& page, const Matr
     for (const PdfObject& item : annotations->items)
     {
         const PdfObject* annotation = pdf_resolve(document, &item);
-        if (annotation->type != PdfType::DICTIONARY)
+        if (annotation->type == PdfType::DICTIONARY)
         {
-            continue;
+            draw_annotation(renderer, *annotation, page_matrix);
         }
+    }
+}
 
+// One annotation's normal appearance: its /BBox (through /Matrix) fitted to /Rect.
+static void draw_annotation(Renderer& renderer, const PdfObject& annotation_object,
+                            const Matrix& page_matrix)
+{
+    PdfDocument& document = *renderer.document;
+    const PdfObject* annotation = &annotation_object;
+    {
         int64_t flags = 0;
         pdf_get_int(pdf_dictionary_get_resolved(document, *annotation, "F"), flags);
         if ((flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW)) != 0)
         {
-            continue;
+            return;
         }
 
         const PdfObject* appearances = pdf_dictionary_get_resolved(document, *annotation, "AP");
         if (appearances->type != PdfType::DICTIONARY)
         {
-            continue;
+            return;
         }
         const PdfObject* normal = pdf_dictionary_get_resolved(document, *appearances, "N");
         if (normal->type == PdfType::DICTIONARY)
@@ -1571,7 +1673,7 @@ static void draw_annotations(Renderer& renderer, const PdfPage& page, const Matr
         }
         if (normal->type != PdfType::STREAM)
         {
-            continue;
+            return;
         }
 
         double rect[4];
@@ -1579,7 +1681,7 @@ static void draw_annotations(Renderer& renderer, const PdfPage& page, const Matr
         if (!read_rect(document, pdf_dictionary_get(*annotation, "Rect"), rect) ||
             !read_rect(document, pdf_dictionary_get(*normal, "BBox"), box))
         {
-            continue;
+            return;
         }
 
         // Transform the box corners by the form matrix and take their bounds.
@@ -1611,7 +1713,7 @@ static void draw_annotations(Renderer& renderer, const PdfPage& page, const Matr
         }
         if (max_x - min_x <= 0.0 || max_y - min_y <= 0.0)
         {
-            continue;
+            return;
         }
 
         Matrix fit = { (rect[2] - rect[0]) / (max_x - min_x), 0.0, 0.0,
@@ -1629,6 +1731,14 @@ static void draw_annotations(Renderer& renderer, const PdfPage& page, const Matr
         draw_form(renderer, *normal, empty_resources);
         renderer.state = saved;
     }
+}
+
+// Hidden and NoView annotations aren't shown (§12.5.3).
+static bool annotation_visible(PdfDocument& document, const PdfObject& annotation)
+{
+    int64_t flags = 0;
+    pdf_get_int(pdf_dictionary_get_resolved(document, annotation, "F"), flags);
+    return (flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW)) == 0;
 }
 
 static bool read_rect(PdfDocument& document, const PdfObject* object, double rect[4])

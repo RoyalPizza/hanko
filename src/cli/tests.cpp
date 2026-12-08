@@ -22,6 +22,7 @@
 
 #include <ctime>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -619,7 +620,7 @@ static void test_markup_write(TestRun& run)
     markup_from_template(defaults[2], "", settings, when, 0, 50.0, 70.0, font, ink);
 
     std::vector<uint8_t> out;
-    check(run, markup_write(document, { text, ink }, out), "markup: writes");
+    check(run, markup_write(document, { text, ink }, {}, when, out), "markup: writes");
 
     PdfDocument written;
     written.data = out;
@@ -656,6 +657,56 @@ static void test_markup_write(TestRun& run)
     pdf_render_page(written, cache, 0, 72.0, IntRect{ 0, 0, 100, 100 }, true, bitmap);
     check(run, count_ink(bitmap, 35, 18, 65, 32) > 10, "markup: text drawn at its place");
     check(run, count_ink(bitmap, 40, 60, 60, 80) > 10, "markup: ink drawn at its place");
+
+    // Changes to existing markups: move the text 10 points right on screen, delete the ink.
+    // The page is rotated 90, so "right on screen" is +y on the page.
+    double old_rect[4] = {};
+    const PdfObject* old_rect_object = pdf_dictionary_get(*first, "Rect");
+    for (size_t i = 0; i < 4 && old_rect_object != nullptr; i++)
+    {
+        pdf_get_number(&old_rect_object->items[i], old_rect[i]);
+    }
+    MarkupChange move;
+    move.number = annotations->items[0].reference_number;
+    move.page_index = 0;
+    move.move_x = 10.0;
+    MarkupChange remove;
+    remove.number = annotations->items[1].reference_number;
+    remove.page_index = 0;
+    remove.deleted = true;
+    std::vector<uint8_t> changed_bytes;
+    time_t later = when + 60;
+    check(run, markup_write(written, {}, { move, remove }, later, changed_bytes),
+          "markup change: writes");
+
+    PdfDocument changed;
+    changed.data = changed_bytes;
+    check(run, pdf_document_load(changed), "markup change: result loads");
+    const PdfObject* changed_page = pdf_document_get(changed, changed.pages[0].number);
+    const PdfObject* left = pdf_dictionary_get_resolved(changed, *changed_page, "Annots");
+    check(run, left->type == PdfType::ARRAY && left->items.size() == 1,
+          "markup change: deleted markup removed from the page");
+    if (left->type != PdfType::ARRAY || left->items.size() != 1)
+    {
+        return;
+    }
+    const PdfObject* moved = pdf_resolve(changed, &left->items[0]);
+    const PdfObject* moved_rect = pdf_dictionary_get(*moved, "Rect");
+    double new_y0 = 0.0;
+    double new_x0 = 0.0;
+    bool have_rect = moved_rect != nullptr && moved_rect->items.size() == 4 &&
+                     pdf_get_number(&moved_rect->items[0], new_x0) &&
+                     pdf_get_number(&moved_rect->items[1], new_y0);
+    check(run,
+          have_rect && std::fabs(new_x0 - old_rect[0]) < 0.001 &&
+              std::fabs(new_y0 - old_rect[1] - 10.0) < 0.001,
+          "markup change: moved through the page rotation");
+    std::string later_date;
+    pdf_date_from_time(later, later_date);
+    check(run,
+          pdf_dictionary_get(*moved, "M")->text == later_date &&
+              pdf_dictionary_get(*moved, "CreationDate")->text != later_date,
+          "markup change: modified date set, created date kept");
 }
 
 // Pixels in the rectangle that aren't white.

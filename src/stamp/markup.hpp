@@ -43,6 +43,18 @@ struct Markup
     std::vector<std::vector<Point>> strokes; // INK: display points relative to (x, y)
 };
 
+// A change to a markup that was already in the file: moved by (move_x, move_y) display points,
+// or deleted. Only markups stored as their own object (number > 0) can be changed.
+struct MarkupChange
+{
+    int number = 0;
+    int generation = 0;
+    size_t page_index = 0;
+    bool deleted = false;
+    double move_x = 0.0;
+    double move_y = 0.0;
+};
+
 // The font text markups are measured and drawn with: Helvetica (Arial on Windows).
 bool markup_load_font(FontFiles& files, PdfFont& font);
 
@@ -52,7 +64,9 @@ void markup_from_template(const StampTemplate& stamp, const std::string& text,
                           const Settings& settings, time_t when, size_t page_index, double x,
                           double y, const PdfFont& font, Markup& markup);
 
-// Writes the markups into the document as one incremental update (the whole new file in out).
-// Logs and returns false if it can't, e.g. a page's /Annots can't be read.
+// Writes new markups and changes to existing ones as one incremental update (the whole new
+// file in out). A moved markup gets /M set to changed_at. Logs and returns false if it can't,
+// e.g. a page's /Annots can't be read.
 bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
+                  const std::vector<MarkupChange>& changes, time_t changed_at,
                   std::vector<uint8_t>& out);

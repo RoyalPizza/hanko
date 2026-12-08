@@ -334,7 +334,8 @@ int command_stamp(const std::vector<std::string>& arguments)
     std::string text = arguments.size() == 7 ? arguments[6] : "";
     markup_from_template(*stamp, text, settings, time(nullptr), page_index, x, y, font, markup);
     std::vector<uint8_t> out;
-    if (!markup_write(document, { markup }, out) || !file_write_all(out_path, out))
+    if (!markup_write(document, { markup }, {}, time(nullptr), out) ||
+        !file_write_all(out_path, out))
     {
         return EXIT_FAILED;
     }

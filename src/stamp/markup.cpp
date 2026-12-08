@@ -4,6 +4,7 @@
 #include "log.hpp"
 #include "pdf/pdf_date.hpp"
 #include "pdf/pdf_serialize.hpp"
+#include "pdf/pdf_text.hpp"
 #include "pdf/pdf_writer.hpp"
 #include "render/pdf_render.hpp"
 #include "utf8.hpp"
@@ -22,7 +23,6 @@ constexpr const char* TEXT_FONT = "Helvetica";
 constexpr const char* TEXT_FONT_RESOURCE = "Helv";
 
 static std::string win_ansi_bytes(const std::string& utf8);
-static std::string text_string(const std::string& utf8);
 static double text_width(const PdfFont& font, const std::string& bytes, double size);
 static PdfObject number_array(const double* values, size_t count);
 static double color_component(double value);
@@ -34,8 +34,12 @@ static void build_text(const Markup& markup, const PdfPage& page, const Matrix& 
                        PdfUpdate& update, PdfObject& annotation);
 static void build_ink(const Markup& markup, const Matrix& to_page, PdfUpdate& update,
                       PdfObject& annotation);
-static bool add_to_page(PdfDocument& document, const PdfPage& page,
-                        const std::vector<int>& numbers, PdfUpdate& update);
+static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
+                                    const std::vector<int>& added, const std::vector<int>& removed,
+                                    PdfUpdate& update);
+static bool move_existing(PdfDocument& document, const MarkupChange& change,
+                          const std::string& changed_date, PdfUpdate& update);
+static void shift_pairs(PdfObject& array, double dx, double dy);
 
 bool markup_load_font(FontFiles& files, PdfFont& font)
 {
@@ -86,11 +90,41 @@ void markup_from_template(const StampTemplate& stamp, const std::string& text,
 }
 
 bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
+                  const std::vector<MarkupChange>& changes, time_t changed_at,
                   std::vector<uint8_t>& out)
 {
     PdfUpdate update;
     pdf_update_init(document, update);
     std::vector<std::vector<int>> added(document.pages.size());
+    std::vector<std::vector<int>> removed(document.pages.size());
+
+    std::string changed_date;
+    if (!pdf_date_from_time(changed_at, changed_date))
+    {
+        log_error("can't convert the change time to a date");
+        return false;
+    }
+    for (const MarkupChange& change : changes)
+    {
+        if (change.page_index >= document.pages.size() || change.number <= 0)
+        {
+            log_error("can't change markup object %d: not a numbered markup on a page",
+                      change.number);
+            return false;
+        }
+        if (change.deleted)
+        {
+            removed[change.page_index].push_back(change.number);
+            continue;
+        }
+        if (change.move_x != 0.0 || change.move_y != 0.0)
+        {
+            if (!move_existing(document, change, changed_date, update))
+            {
+                return false;
+            }
+        }
+    }
 
     for (size_t i = 0; i < markups.size(); i++)
     {
@@ -122,8 +156,9 @@ bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
         // §12.5.2, Table 164 and §12.5.6.2, Table 170: keys every markup gets.
         PdfObject annotation = pdf_make_dictionary();
         pdf_dictionary_set(annotation, "Type", pdf_make_name("Annot"));
-        pdf_dictionary_set(annotation, "T", pdf_make_string(text_string(markup.author)));
-        pdf_dictionary_set(annotation, "Subj", pdf_make_string(text_string(markup.subject)));
+        pdf_dictionary_set(annotation, "T", pdf_make_string(pdf_text_from_utf8(markup.author)));
+        pdf_dictionary_set(annotation, "Subj",
+                           pdf_make_string(pdf_text_from_utf8(markup.subject)));
         pdf_dictionary_set(annotation, "CreationDate", pdf_make_string(created));
         pdf_dictionary_set(annotation, "M", pdf_make_string(modified));
         pdf_dictionary_set(annotation, "F", pdf_make_int(ANNOTATION_FLAG_PRINT));
@@ -147,8 +182,10 @@ bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
 
     for (size_t page_index = 0; page_index < added.size(); page_index++)
     {
-        if (!added[page_index].empty() &&
-            !add_to_page(document, document.pages[page_index], added[page_index], update))
+        bool page_changed = !added[page_index].empty() || !removed[page_index].empty();
+        if (page_changed &&
+            !update_page_annotations(document, document.pages[page_index], added[page_index],
+                                     removed[page_index], update))
         {
             return false;
         }
@@ -172,42 +209,6 @@ static std::string win_ansi_bytes(const std::string& utf8)
             code = UNKNOWN_CHARACTER;
         }
         bytes.push_back((char)code);
-    }
-    return bytes;
-}
-
-// §7.9.2.2: a text string is plain bytes when it is printable ASCII, otherwise UTF-16BE with a
-// byte order mark.
-static std::string text_string(const std::string& utf8)
-{
-    std::vector<uint32_t> characters;
-    utf8_decode(utf8, characters);
-    bool ascii = true;
-    for (uint32_t character : characters)
-    {
-        ascii = ascii && character >= 0x20 && character < 0x7F;
-    }
-    if (ascii)
-    {
-        return utf8;
-    }
-
-    std::string bytes = "\xFE\xFF";
-    for (uint32_t character : characters)
-    {
-        if (character >= 0x10000)
-        {
-            uint32_t value = character - 0x10000;
-            uint32_t high = 0xD800 + (value >> 10);
-            uint32_t low = 0xDC00 + (value & 0x3FF);
-            bytes += (char)(high >> 8);
-            bytes += (char)(high & 0xFF);
-            bytes += (char)(low >> 8);
-            bytes += (char)(low & 0xFF);
-            continue;
-        }
-        bytes += (char)(character >> 8);
-        bytes += (char)(character & 0xFF);
     }
     return bytes;
 }
@@ -330,7 +331,7 @@ static void build_text(const Markup& markup, const PdfPage& page, const Matrix& 
 
     pdf_dictionary_set(annotation, "Subtype", pdf_make_name("FreeText"));
     pdf_dictionary_set(annotation, "Rect", number_array(rect, 4));
-    pdf_dictionary_set(annotation, "Contents", pdf_make_string(text_string(markup.text)));
+    pdf_dictionary_set(annotation, "Contents", pdf_make_string(pdf_text_from_utf8(markup.text)));
     pdf_dictionary_set(annotation, "DA",
                        pdf_make_string(color_operator(markup.color, "rg") + " /" +
                                        TEXT_FONT_RESOURCE + " " + number_text(size) + " Tf"));
@@ -404,11 +405,13 @@ static void build_ink(const Markup& markup, const Matrix& to_page, PdfUpdate& up
     pdf_dictionary_set(annotation, "AP", appearances);
 }
 
-// The page gets its own inline /Annots with the new markups appended. An indirect /Annots
-// array may be shared by other pages, so it isn't changed. If /Annots can't be read, nothing
-// is changed and false is returned, so existing markups are never dropped.
-static bool add_to_page(PdfDocument& document, const PdfPage& page,
-                        const std::vector<int>& numbers, PdfUpdate& update)
+// The page gets its own inline /Annots: the existing entries minus the removed ones, plus the
+// new markups. An indirect /Annots array may be shared by other pages, so it isn't changed. If
+// /Annots can't be read, nothing is changed and false is returned, so existing markups are
+// never dropped by accident.
+static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
+                                    const std::vector<int>& added, const std::vector<int>& removed,
+                                    PdfUpdate& update)
 {
     const PdfObject* page_object = pdf_document_get(document, page.number);
     const PdfObject* annotations = pdf_dictionary_get(*page_object, "Annots");
@@ -423,10 +426,22 @@ static bool add_to_page(PdfDocument& document, const PdfPage& page,
                       page.number, pdf_type_name(existing->type));
             return false;
         }
-        array = *existing;
+        for (const PdfObject& item : existing->items)
+        {
+            bool remove = false;
+            for (int number : removed)
+            {
+                remove =
+                    remove || (item.type == PdfType::REFERENCE && item.reference_number == number);
+            }
+            if (!remove)
+            {
+                array.items.push_back(item);
+            }
+        }
     }
 
-    for (int number : numbers)
+    for (int number : added)
     {
         array.items.push_back(pdf_make_reference(number, 0));
     }
@@ -434,4 +449,75 @@ static bool add_to_page(PdfDocument& document, const PdfPage& page,
     pdf_dictionary_set(updated_page, "Annots", array);
     pdf_update_replace(update, page.number, page.generation, updated_page);
     return true;
+}
+
+// Moves an existing markup: the display distance becomes a page-space distance (through the
+// page's rotation and scale), added to /Rect and to every key holding page coordinates. The
+// appearance stream maps to /Rect, so it moves along unchanged.
+static bool move_existing(PdfDocument& document, const MarkupChange& change,
+                          const std::string& changed_date, PdfUpdate& update)
+{
+    const PdfObject* existing = pdf_document_get(document, change.number);
+    if (existing->type != PdfType::DICTIONARY)
+    {
+        log_error("markup object %d can't be read", change.number);
+        return false;
+    }
+
+    Matrix to_page;
+    if (!matrix_invert(pdf_render_page_matrix(document.pages[change.page_index], DISPLAY_DPI),
+                       to_page))
+    {
+        return false;
+    }
+    double dx = to_page.a * change.move_x + to_page.c * change.move_y;
+    double dy = to_page.b * change.move_x + to_page.d * change.move_y;
+
+    PdfObject moved = *existing;
+    const char* flat_keys[] = { "Rect", "L", "Vertices", "QuadPoints", "CL" };
+    for (const char* key : flat_keys)
+    {
+        PdfObject* value = nullptr;
+        for (size_t i = 0; i < moved.keys.size(); i++)
+        {
+            if (moved.keys[i] == key)
+            {
+                value = &moved.items[i];
+            }
+        }
+        if (value != nullptr && value->type == PdfType::ARRAY)
+        {
+            shift_pairs(*value, dx, dy);
+        }
+    }
+    for (size_t i = 0; i < moved.keys.size(); i++)
+    {
+        if (moved.keys[i] == "InkList" && moved.items[i].type == PdfType::ARRAY)
+        {
+            for (PdfObject& stroke : moved.items[i].items)
+            {
+                if (stroke.type == PdfType::ARRAY)
+                {
+                    shift_pairs(stroke, dx, dy);
+                }
+            }
+        }
+    }
+
+    pdf_dictionary_set(moved, "M", pdf_make_string(changed_date));
+    pdf_update_replace(update, change.number, change.generation, moved);
+    return true;
+}
+
+// Adds (dx, dy) to an array of x y pairs. Non-numbers are left alone.
+static void shift_pairs(PdfObject& array, double dx, double dy)
+{
+    for (size_t i = 0; i < array.items.size(); i++)
+    {
+        double value = 0.0;
+        if (pdf_get_number(&array.items[i], value))
+        {
+            array.items[i] = pdf_make_real(value + (i % 2 == 0 ? dx : dy));
+        }
+    }
 }
