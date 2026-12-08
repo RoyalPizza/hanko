@@ -7,14 +7,16 @@ Last updated: 2026-12-08.
 
 ## Where we are
 
-- Milestones 0-3 done and committed. Each milestone got a code review (code-review skill,
-  medium) and all findings were fixed before committing.
-- The owner asked (2026-12-08): build the rest of the app; after each milestone, review and
-  commit.
-- Open owner checks: Foxit check of `annotate` output (M1) and of `render` output (M2); try the
-  viewer (`bin\pdf-gui.exe`).
-- Next: Milestone 4 (stamps), designed in `docs/design.md`. Two owner questions there (author
-  name, markups for others) are answered with defaults that Settings can change.
+- Milestones 0-3 done and committed; each reviewed (code-review skill) and fixed before commit.
+- Plan for the rest agreed with the owner (docs/design.md, docs/TASKS.md): M4 editor core,
+  M5 tools and stamps, M6 Windows integration, then the move to the `hanko` repo.
+- M4 in progress. Done and committed (`1895c72`): stamp writer groundwork, alpha compositing,
+  per-annotation rendering, saving moved/deleted markups, tests (132 pass).
+- Next in M4: the GUI half: viewer annotation layer, wheel zoom + middle pan, select / move /
+  delete with the read-only toggle, context menu, Save / Save As, tabs, properties window.
+- Open owner checks: Foxit check of `annotate` (M1) and `render` (M2) output; try the viewer.
+- dev-standards cpp.md has an uncommitted edit (simple #define constants allowed) for the owner
+  to review and commit.
 
 ## Repo state
 
