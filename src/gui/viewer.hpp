@@ -91,6 +91,10 @@ struct Viewer
 // document stays open then.
 bool viewer_open(Viewer& viewer, const std::string& path);
 
+// A page was inserted into the document at index (pdf_pages_insert_blank): makes room for its
+// texture.
+void viewer_page_inserted(Viewer& viewer, size_t index);
+
 // Closes the document and frees its textures.
 void viewer_close(Viewer& viewer);
 

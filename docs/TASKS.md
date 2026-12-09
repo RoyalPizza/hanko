@@ -242,6 +242,12 @@ end to end) and a soak mode.
       WM_COPYDATA), which opens them as tabs and comes to the front. Launches with test
       options always run on their own. Dropping several files opens all of them.
       `--test-frames n` waits longer before a screenshot.
+- [x] Add Blank Page (Edit menu, and right click on a page away from markups): after the
+      page, same size, crop box and rotation; an unsaved change (in memory, markups on later
+      pages move along), written on save as a new page object in its parent's /Kids with
+      /Count raised up the tree (src/pdf/pdf_pages.*). CLI `add-page`; tests cover a
+      nested tree, inherited /Rotate, a markup on the new page and the original bytes;
+      `--test-add-page n`. Snapshots refuse an unsaved blank page.
 - [ ] Owner: try the themes on real files
 
 ## Notes
@@ -497,3 +503,5 @@ Things learned while doing the tasks above.
 - Owner's stamps (2026-12-09): his initials and signature, the other person's, and four
   Node text stamps, saved into %APPDATA%\Hanko\stamps.ini with `save-stamp` from the work
   sample and by hand. Sample details stay out of this public repo.
+- pypdf prints "Xref table not zero-indexed" for every file we update: our update's xref
+  section starts at the first changed object, which §7.5.4 allows; strict mode opens them.

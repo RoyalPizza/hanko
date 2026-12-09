@@ -47,6 +47,12 @@ struct PdfPage
     std::array<double, 4> crop_box = {};
     int rotate = 0; // 0, 90, 180 or 270
     PdfObject resources;
+    // The /Pages node whose /Kids holds the page (0 if the tree's root isn't an object).
+    int parent_number = 0;
+    int parent_generation = 0;
+    // A blank page inserted in memory (pdf/pdf_pages.hpp), not in the file yet: number is 0
+    // until pdf_pages_write gives it one.
+    bool inserted = false;
 };
 
 struct PdfDocument

@@ -31,6 +31,9 @@ int pdf_update_add(PdfUpdate& update, const PdfObject& object);
 // Replaces existing object number with object.
 void pdf_update_replace(PdfUpdate& update, int number, int generation, const PdfObject& object);
 
+// The object number holds in the update so far, or nullptr if the update doesn't have it.
+const PdfObject* pdf_update_find(const PdfUpdate& update, int number);
+
 // Starts the objects of a new file (pdf_write_new): numbers from 1.
 void pdf_update_init_new(PdfUpdate& update);
 

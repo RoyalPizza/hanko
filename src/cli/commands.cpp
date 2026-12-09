@@ -5,6 +5,7 @@
 #include "pdf/pdf_date.hpp"
 #include "pdf/pdf_document.hpp"
 #include "pdf/pdf_object.hpp"
+#include "pdf/pdf_pages.hpp"
 #include "pdf/pdf_serialize.hpp"
 #include "pdf/pdf_writer.hpp"
 #include "render/bitmap.hpp"
@@ -510,6 +511,46 @@ int command_save_stamp(const std::vector<std::string>& arguments)
 
     log_output("%s stamp \"%s\" (%zu markups) in %s", replaced ? "replaced" : "saved",
                name.c_str(), markups.size(), stamps_path().c_str());
+    return EXIT_OK;
+}
+
+int command_add_page(const std::vector<std::string>& arguments)
+{
+    if (arguments.size() < 3)
+    {
+        log_error("usage: hanko-cli add-page <in.pdf> <out.pdf> <after page>...");
+        return EXIT_FAILED;
+    }
+    const std::string& in_path = arguments[0];
+    const std::string& out_path = arguments[1];
+    if (file_same(in_path, out_path))
+    {
+        log_error("the output must be a different file; originals are never modified");
+        return EXIT_FAILED;
+    }
+
+    PdfDocument document;
+    if (!pdf_document_open(in_path, document))
+    {
+        return EXIT_FAILED;
+    }
+    for (size_t i = 2; i < arguments.size(); i++)
+    {
+        size_t after = 0;
+        if (!parse_page_number(document, arguments[i], after) ||
+            pdf_pages_insert_blank(document, after) < 0)
+        {
+            return EXIT_FAILED;
+        }
+    }
+
+    std::vector<uint8_t> out;
+    if (!markup_write(document, {}, {}, time(nullptr), out) || !file_write_all(out_path, out))
+    {
+        return EXIT_FAILED;
+    }
+    log_output("added %zu blank page(s); %zu pages; wrote %s", arguments.size() - 2,
+               document.pages.size(), out_path.c_str());
     return EXIT_OK;
 }
 

@@ -898,6 +898,12 @@ static void draw_menu()
         }
         ImGui::Separator();
         ImGui::MenuItem("Allow editing existing markups", nullptr, &tab->allow_editing);
+        if (ImGui::MenuItem("Add Blank Page"))
+        {
+            editor_insert_blank_page(*tab, (size_t)std::max(tab->viewer.current_page, 0));
+        }
+        ImGui::SetItemTooltip("After the current page, same size and orientation; saved with "
+                              "the file");
         // Only for a selection; an open window can always be closed from here.
         bool can_show = gui.tools.show_properties || editor_selected_count(*tab) > 0;
         if (ImGui::MenuItem("Properties", nullptr, gui.tools.show_properties, can_show))
@@ -1855,7 +1861,7 @@ static bool save_file_dialog(std::string& path)
 // [--theme name] [--test-settings] [--test-collapse] [--test-close-others] [--test-close-all]
 // [--test-tab-list] [--test-hand x y grab] [--test-date-ghost x y] [--test-colors]
 // [--test-typing x y text] [--test-stamp-dialog name]
-// [--test-escape] [--test-frames n]
+// [--test-escape] [--test-frames n] [--test-add-page n]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
 static void read_command_line()
@@ -1869,6 +1875,7 @@ static void read_command_line()
 
     std::vector<std::string> files; // each opens in its own tab; the last is selected
     bool close_others = false;
+    std::vector<int> insert_after;   // --test-add-page n (1-based), in order
     std::vector<std::string> typing; // --test-typing x y text
     std::string stamp_dialog_name;   // --test-stamp-dialog name
     bool close_all = false;
@@ -2006,6 +2013,14 @@ static void read_command_line()
             std::string frames;
             utf8_from_wide(arguments[i + 1], frames);
             gui.screenshot_frames = std::max(atoi(frames.c_str()), SCREENSHOT_FRAMES);
+            i++;
+            continue;
+        }
+        if (argument == "--test-add-page" && values_follow(arguments, count, i, 1))
+        {
+            std::string number;
+            utf8_from_wide(arguments[i + 1], number);
+            insert_after.push_back(atoi(number.c_str()));
             i++;
             continue;
         }
@@ -2182,6 +2197,15 @@ static void read_command_line()
     if (delete_selected)
     {
         editor_delete_selected(*tab);
+    }
+
+    // Blank pages first, as Edit > Add Blank Page does; placements below are on page 1.
+    for (int after : insert_after)
+    {
+        if (after < 1 || !editor_insert_blank_page(*tab, (size_t)after - 1))
+        {
+            log_error("test: no page %d to insert a blank page after", after);
+        }
     }
 
     // Placements on page 1, in display points; the same calls the tools make.

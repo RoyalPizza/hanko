@@ -3,6 +3,7 @@
 #include "font/font_encoding.hpp"
 #include "log.hpp"
 #include "pdf/pdf_date.hpp"
+#include "pdf/pdf_pages.hpp"
 #include "pdf/pdf_serialize.hpp"
 #include "pdf/pdf_text.hpp"
 #include "pdf/pdf_writer.hpp"
@@ -59,6 +60,9 @@ static void draw_snapshot(const Markup& markup, int x, int y, int width, int hei
 static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
                                     const std::vector<int>& added, const std::vector<int>& removed,
                                     PdfUpdate& update);
+static bool write_update(PdfDocument& document, const std::vector<Markup>& markups,
+                         const std::vector<MarkupChange>& changes, time_t changed_at,
+                         std::vector<uint8_t>& out);
 static bool change_existing(PdfDocument& document, const MarkupChange& change,
                             const std::string& changed_date, PdfUpdate& update);
 static void transform_pairs(PdfObject& array, const Matrix& m);
@@ -481,8 +485,25 @@ bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
                   const std::vector<MarkupChange>& changes, time_t changed_at,
                   std::vector<uint8_t>& out)
 {
+    // Inserted pages get object numbers while the update is built; the document keeps its
+    // in-memory pages either way (after a save the file is opened again).
+    std::vector<PdfPage> pages = document.pages;
+    bool written = write_update(document, markups, changes, changed_at, out);
+    document.pages = pages;
+    return written;
+}
+
+// markup_write's work: inserted pages first, so markups on them can point at them.
+static bool write_update(PdfDocument& document, const std::vector<Markup>& markups,
+                         const std::vector<MarkupChange>& changes, time_t changed_at,
+                         std::vector<uint8_t>& out)
+{
     PdfUpdate update;
     pdf_update_init(document, update);
+    if (!pdf_pages_write(document, update))
+    {
+        return false;
+    }
     std::vector<std::vector<int>> added(document.pages.size());
     std::vector<std::vector<int>> removed(document.pages.size());
 
@@ -830,7 +851,12 @@ static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
                                     const std::vector<int>& added, const std::vector<int>& removed,
                                     PdfUpdate& update)
 {
-    const PdfObject* page_object = pdf_document_get(document, page.number);
+    // The page as this update leaves it: an inserted page is only in the update.
+    const PdfObject* page_object = pdf_update_find(update, page.number);
+    if (page_object == nullptr)
+    {
+        page_object = pdf_document_get(document, page.number);
+    }
     const PdfObject* annotations = pdf_dictionary_get(*page_object, "Annots");
 
     PdfObject array = pdf_make_array();

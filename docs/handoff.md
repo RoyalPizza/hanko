@@ -67,7 +67,8 @@ Last updated: 2026-12-09.
   as it will look, replace a stamp by saving under its name, Escape to Select while typing,
   file description "Hanko" and taskbar app id "RoyalPizza.Hanko"; company "RoyalPizza".
 - Since v0.12.0: single instance (Open with / double-click add tabs to the running Hanko),
-  several dropped files open together.
+  several dropped files open together; Add Blank Page (src/pdf/pdf_pages.*, CLI
+  `add-page`). Next: the stress round the owner asked for, then a release.
   Later maybe: register for "Open with" PDFs (per-user registry, Settings button); owner
   deferred it.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
@@ -111,6 +112,7 @@ src/pdf/pdf_filter.*     FlateDecode + PNG/TIFF predictors (others report unsupp
 src/pdf/pdf_serialize.*  objects back to PDF syntax
 src/pdf/pdf_writer.*     incremental update (xref table or xref stream to match the file)
                          and new files (snapshots)
+src/pdf/pdf_pages.*      blank pages inserted in memory, written into the page tree
 src/pdf/pdf_copy.*       copy objects between PDFs, following and renumbering references
 src/pdf/pdf_date.*       current local time as a PDF date
 src/render/              geometry, path, raster (coverage), stroke, bitmap (BMP), pdf_render

@@ -65,6 +65,18 @@ void pdf_update_replace(PdfUpdate& update, int number, int generation, const Pdf
     update.objects.push_back(item);
 }
 
+const PdfObject* pdf_update_find(const PdfUpdate& update, int number)
+{
+    for (const PdfUpdateObject& entry : update.objects)
+    {
+        if (entry.number == number)
+        {
+            return &entry.object;
+        }
+    }
+    return nullptr;
+}
+
 void pdf_update_init_new(PdfUpdate& update)
 {
     update.objects.clear();

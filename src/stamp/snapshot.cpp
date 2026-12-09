@@ -34,6 +34,12 @@ bool snapshot_capture(PdfDocument& document, size_t page_index, double x, double
         return false;
     }
     const PdfPage& page = document.pages[page_index];
+    if (page.inserted)
+    {
+        log_error("snapshot: page %zu is a new blank page; there is nothing on it to copy",
+                  page_index + 1);
+        return false;
+    }
     const PdfObject* page_object = pdf_document_get(document, page.number);
     std::vector<uint8_t> content;
     if (!page_content(document, *page_object, content))

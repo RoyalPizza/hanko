@@ -17,6 +17,7 @@ enum class Command
     STAMP,
     SNAPSHOT,
     SAVE_STAMP,
+    ADD_PAGE,
     TEST,
 };
 
@@ -55,6 +56,10 @@ constexpr CommandInfo COMMANDS[] = {
       .command = Command::SAVE_STAMP,
       .usage = "save-stamp <file.pdf> <page> <name> <annotation number>...   markups from a "
                "file become a stamp in the stamps file" },
+    { .name = "add-page",
+      .command = Command::ADD_PAGE,
+      .usage = "add-page <in.pdf> <out.pdf> <after page>...   add blank pages, each after "
+               "the page given (numbered as the pages are then)" },
     { .name = "test",
       .command = Command::TEST,
       .usage = "test                              run the built-in tests" },
@@ -140,6 +145,9 @@ static int run_command(Command command, const std::vector<std::string>& argument
 
         case Command::SAVE_STAMP:
             return command_save_stamp(arguments);
+
+        case Command::ADD_PAGE:
+            return command_add_page(arguments);
 
         case Command::TEST:
             return command_test(arguments);

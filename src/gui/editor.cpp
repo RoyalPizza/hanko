@@ -3,6 +3,7 @@
 #include "file.hpp"
 #include "log.hpp"
 #include "pdf/pdf_date.hpp"
+#include "pdf/pdf_pages.hpp"
 #include "pdf/pdf_text.hpp"
 #include "stamp/markup.hpp"
 #include "stamp/snapshot.hpp"
@@ -23,6 +24,7 @@ constexpr ImU32 HOVER_COLOR = IM_COL32(80, 150, 255, 160);
 constexpr ImU32 SELECTED_COLOR = IM_COL32(30, 110, 255, 255);
 constexpr ImU32 READ_ONLY_COLOR = IM_COL32(230, 150, 30, 255);
 constexpr const char* CONTEXT_MENU = "markup menu";
+constexpr const char* PAGE_MENU = "page menu";
 constexpr double PEN_STEP = 0.5;               // display points between recorded pen points
 constexpr double MIN_LINE_LENGTH = 1.0;        // display points
 constexpr const char* TYPING_EMPTY_TEXT = "M"; // the box's size before anything is typed
@@ -96,6 +98,7 @@ static void handle_keys(DocumentTab& tab);
 static void draw_markups(DocumentTab& tab, Tools& tools, ID3D11Device* device, int hovered);
 static void draw_handles(DocumentTab& tab);
 static void draw_context_menu(DocumentTab& tab, Tools& tools);
+static void draw_page_menu(DocumentTab& tab);
 static void clear_selection(DocumentTab& tab);
 static void stop_dragging(DocumentTab& tab);
 static bool any_selected_editable(const DocumentTab& tab);
@@ -212,6 +215,7 @@ void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device)
     }
     draw_tool_feedback(tab, tools);
     draw_context_menu(tab, tools);
+    draw_page_menu(tab);
     viewer_end(tab.viewer);
 }
 
@@ -228,6 +232,42 @@ void editor_delete_selected(DocumentTab& tab)
             tab.dirty = true;
         }
     }
+}
+
+bool editor_insert_blank_page(DocumentTab& tab, size_t after)
+{
+    int index = pdf_pages_insert_blank(tab.viewer.document, after);
+    if (index < 0)
+    {
+        return false;
+    }
+
+    // Everything on the pages after it moves one page on.
+    size_t inserted = (size_t)index;
+    viewer_page_inserted(tab.viewer, inserted);
+    for (EditorMarkup& markup : tab.markups)
+    {
+        if (markup.page_index >= inserted)
+        {
+            markup.page_index++;
+        }
+        if (markup.markup.page_index >= inserted)
+        {
+            markup.markup.page_index++;
+        }
+    }
+    size_t* tab_pages[] = { &tab.resize_page, &tab.typing_page, &tab.drawing_page,
+                            &tab.menu_page };
+    for (size_t* page : tab_pages)
+    {
+        if (*page >= inserted)
+        {
+            (*page)++;
+        }
+    }
+    tab.dirty = true;
+    tab.viewer.page_request = index;
+    return true;
 }
 
 bool editor_resize_selection(DocumentTab& tab, Tools& tools, Handle handle, double dx, double dy)
@@ -288,7 +328,7 @@ bool editor_save(DocumentTab& tab, const std::string& path)
     }
 
     std::vector<uint8_t> out;
-    if (changes.empty() && added.empty())
+    if (changes.empty() && added.empty() && !pdf_pages_any_inserted(tab.viewer.document))
     {
         // Nothing changed: Save does nothing; Save As copies the file as it is.
         if (file_same(path, tab.viewer.path))
@@ -1146,6 +1186,17 @@ static void handle_mouse(DocumentTab& tab, Tools& tools, int hovered)
         }
         ImGui::OpenPopup(CONTEXT_MENU);
     }
+    else if (in_pages && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+    {
+        // Not on a markup: the page's own menu.
+        ImVec2 mouse = ImGui::GetIO().MousePos;
+        double x = 0.0;
+        double y = 0.0;
+        if (viewer_point_on_page(tab.viewer, mouse.x, mouse.y, tab.menu_page, x, y))
+        {
+            ImGui::OpenPopup(PAGE_MENU);
+        }
+    }
 
     // The cursor shows what a left drag would do. The viewer shows its own while panning.
     if (tab.viewer.panning)
@@ -1289,6 +1340,21 @@ static void draw_handles(DocumentTab& tab)
         draw->AddRectFilled(min, max, HANDLE_FILL);
         draw->AddRect(min, max, SELECTED_COLOR);
     }
+}
+
+// Right click on a page away from markups.
+static void draw_page_menu(DocumentTab& tab)
+{
+    if (!ImGui::BeginPopup(PAGE_MENU))
+    {
+        return;
+    }
+    if (ImGui::MenuItem("Add Blank Page"))
+    {
+        editor_insert_blank_page(tab, tab.menu_page);
+    }
+    ImGui::SetItemTooltip("After this page, same size and orientation; saved with the file");
+    ImGui::EndPopup();
 }
 
 static void draw_context_menu(DocumentTab& tab, Tools& tools)

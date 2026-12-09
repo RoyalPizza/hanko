@@ -111,6 +111,9 @@ struct DocumentTab
     bool drawing = false;
     Tool drawing_tool = Tool::SELECT;
     size_t drawing_page = 0;
+
+    // The page right-clicked for the page menu.
+    size_t menu_page = 0;
     std::vector<Point> drawing_points;
 };
 
@@ -160,6 +163,11 @@ bool editor_save_selection_as_stamp(DocumentTab& tab, Tools& tools);
 
 // Deletes the selected markups that may be edited.
 void editor_delete_selected(DocumentTab& tab);
+
+// Inserts a blank page after page index after, the same size and orientation, as an unsaved
+// change (written on save); markups on later pages move along. Shows the new page. Returns
+// false if after isn't a page.
+bool editor_insert_blank_page(DocumentTab& tab, size_t after);
 
 // Resizes the selection as if the handle were dragged by (dx, dy) display points. Returns false
 // if the selection has no such handle.

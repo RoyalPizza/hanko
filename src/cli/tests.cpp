@@ -8,6 +8,7 @@
 #include "pdf/pdf_filter.hpp"
 #include "pdf/pdf_lexer.hpp"
 #include "pdf/pdf_object.hpp"
+#include "pdf/pdf_pages.hpp"
 #include "pdf/pdf_parser.hpp"
 #include "pdf/pdf_serialize.hpp"
 #include "pdf/pdf_writer.hpp"
@@ -166,6 +167,7 @@ static void test_stamps(TestRun& run);
 static void test_markup_write(TestRun& run);
 static void test_lines_and_stamps(TestRun& run);
 static void test_signature_stamp(TestRun& run);
+static void test_insert_pages(TestRun& run);
 static void test_markup_resize(TestRun& run);
 static void test_snapshots(TestRun& run);
 static void test_images(TestRun& run);
@@ -205,6 +207,7 @@ int tests_run()
     test_markup_write(run);
     test_lines_and_stamps(run);
     test_signature_stamp(run);
+    test_insert_pages(run);
     test_markup_resize(run);
     test_snapshots(run);
     test_images(run);
@@ -1087,6 +1090,87 @@ static void test_signature_stamp(TestRun& run)
               pdf_is_name(pdf_dictionary_get(*annotations[0].object, "Subtype"), "Ink") &&
               pdf_dictionary_get(*annotations[0].object, "InkList") != nullptr,
           "signature: an Ink annotation with /InkList");
+}
+
+// Blank pages: inserted after a page inside a nested /Pages node (inheriting /Rotate) and after
+// the last page, one with a markup on it; written as one update that keeps the original bytes.
+static void test_insert_pages(TestRun& run)
+{
+    TestPdf pdf;
+    pdf_begin(pdf);
+    pdf_add_object(pdf, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    pdf_add_object(pdf, 2, "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 3 >>");
+    pdf_add_object(pdf, 3,
+                   "<< /Type /Pages /Parent 2 0 R /Kids [4 0 R 5 0 R] /Count 2 /Rotate 90 >>");
+    pdf_add_object(pdf, 4, "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 100] >>");
+    pdf_add_object(pdf, 5, "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 300 400] >>");
+    pdf_add_object(pdf, 6, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>");
+    finish_test_pdf(pdf);
+    PdfDocument document;
+    document.data = to_bytes(pdf.text);
+    check(run, pdf_document_load(document) && document.pages.size() == 3,
+          "insert pages: three pages load");
+    if (document.pages.size() != 3)
+    {
+        return;
+    }
+    check(run, document.pages[0].parent_number == 3 && document.pages[2].parent_number == 2,
+          "insert pages: pages know their parent node");
+
+    check(run, pdf_pages_insert_blank(document, 3) == -1, "insert pages: no page 4 to follow");
+    int first = pdf_pages_insert_blank(document, 0);
+    int last = pdf_pages_insert_blank(document, 3);
+    check(run,
+          first == 1 && last == 4 && document.pages.size() == 5 &&
+              pdf_pages_any_inserted(document) && document.pages[1].inserted &&
+              document.pages[1].rotate == 90 && document.pages[1].media_box[2] == 200.0,
+          "insert pages: in memory, after their page, with its size and rotation");
+
+    Markup text;
+    text.kind = MarkupKind::TEXT;
+    text.text = "On the new page";
+    text.page_index = 1;
+    text.x = 10.0;
+    text.y = 10.0;
+    text.width = 60.0;
+    text.height = 13.0;
+    time_t when = time(nullptr);
+    std::vector<uint8_t> out;
+    check(run, markup_write(document, { text }, {}, when, out), "insert pages: written");
+    check(run, document.pages[1].inserted && document.pages[1].number == 0,
+          "insert pages: the open document keeps its in-memory pages");
+    check(run,
+          out.size() > document.data.size() &&
+              std::equal(document.data.begin(), document.data.end(), out.begin()),
+          "insert pages: the original bytes are kept");
+
+    PdfDocument written;
+    written.data = out;
+    check(run, pdf_document_load(written) && written.pages.size() == 5,
+          "insert pages: five pages in the result");
+    if (written.pages.size() != 5)
+    {
+        return;
+    }
+    const PdfPage* pages = written.pages.data();
+    check(run,
+          pages[0].number == 4 && pages[2].number == 5 && pages[3].number == 6 &&
+              pages[1].rotate == 90 && pages[1].media_box[3] == 100.0 && pages[4].rotate == 0 &&
+              pages[4].media_box[2] == 100.0,
+          "insert pages: order, sizes and rotation");
+    int64_t inner = 0;
+    int64_t root = 0;
+    pdf_get_int(pdf_dictionary_get(*pdf_document_get(written, 3), "Count"), inner);
+    pdf_get_int(pdf_dictionary_get(*pdf_document_get(written, 2), "Count"), root);
+    check(run, inner == 3 && root == 5, "insert pages: /Count raised up the tree");
+    std::vector<PdfAnnotation> annotations;
+    pdf_page_annotations(written, 1, annotations);
+    const PdfObject* owner =
+        annotations.size() == 1 ? pdf_dictionary_get(*annotations[0].object, "P") : nullptr;
+    check(run,
+          owner != nullptr && owner->type == PdfType::REFERENCE &&
+              owner->reference_number == pages[1].number,
+          "insert pages: a markup on the new page belongs to it");
 }
 
 // Pixels in the rectangle that aren't white.

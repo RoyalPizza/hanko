@@ -37,5 +37,10 @@ int command_snapshot(const std::vector<std::string>& arguments);
 // stamp" in the viewer does. A stamp with the same name is replaced. The PDF isn't changed.
 int command_save_stamp(const std::vector<std::string>& arguments);
 
+// add-page <in.pdf> <out.pdf> <after page>...: writes a copy of in.pdf with a blank page
+// after each page given (1-based, counted as the pages are at that point), the same size and
+// rotation as that page, as an incremental update.
+int command_add_page(const std::vector<std::string>& arguments);
+
 // test: runs the built-in tests.
 int command_test(const std::vector<std::string>& arguments);

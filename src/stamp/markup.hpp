@@ -104,9 +104,10 @@ void markup_draw(const Markup& markup, PdfFont& font, double pixels_per_point, B
 bool markup_from_annotation(PdfDocument& document, size_t page_index, const PdfObject& annotation,
                             Markup& markup);
 
-// Writes new markups and changes to existing ones as one incremental update (the whole new
-// file in out). A moved or scaled markup gets /M set to changed_at. Logs and returns false if it
-// can't, e.g. a page's /Annots can't be read.
+// Writes blank pages inserted in memory (pdf/pdf_pages.hpp), new markups and changes to
+// existing ones as one incremental update (the whole new file in out). A moved or scaled markup
+// gets /M set to changed_at. Logs and returns false if it can't, e.g. a page's /Annots can't be
+// read.
 bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
                   const std::vector<MarkupChange>& changes, time_t changed_at,
                   std::vector<uint8_t>& out);
