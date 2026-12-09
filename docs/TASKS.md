@@ -382,3 +382,8 @@ Things learned while doing the tasks above.
   are skipped; inline /DCT gets its default 8 bits; colour keys on 16-bit images compare the
   full sample; far-away image corners are clamped before int conversion; --test-soak checks its
   number and only deletes what it placed.
+- Speed: fills take the colour directly under full coverage and blend without a division over
+  opaque pixels; 8-bit RGB images are copied without colour conversion; JPEG Huffman codes up
+  to 9 bits come from a lookup table and DC-only blocks skip the IDCT. A 1.3 MP progressive
+  JPEG decodes and draws in ~145 ms; the heaviest corpus page (7 large images with soft masks,
+  76 page-size fills) takes ~1.4 s at 72 dpi, once (images stay in the render cache).

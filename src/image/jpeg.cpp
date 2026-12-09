@@ -10,6 +10,7 @@
 constexpr int MAX_COMPONENTS = 4;
 constexpr int BLOCK = 8;
 constexpr int BLOCK_SIZE = 64;
+constexpr int HUFFMAN_FAST_BITS = 9;
 constexpr int64_t MAX_PIXELS = 64LL * 1024 * 1024;
 constexpr double PI = 3.14159265358979323846;
 
@@ -43,6 +44,9 @@ struct HuffmanTable
     std::array<int32_t, 17> min_code = {};
     std::array<int32_t, 18> max_code = {}; // -1 when no codes have that length
     std::array<int32_t, 17> first_index = {};
+    // Codes of HUFFMAN_FAST_BITS or fewer: indexed by the next bits, length << 8 | value (0 if
+    // the code is longer).
+    std::array<uint16_t, 1 << 9> fast = {};
 };
 
 struct Component
@@ -79,8 +83,8 @@ struct BitReader
     const uint8_t* data = nullptr;
     size_t len = 0;
     size_t position = 0;
-    uint32_t buffer = 0;
-    int count = 0;
+    uint32_t buffer = 0; // the next bits, from the top
+    int count = 0;       // how many of buffer's bits are data
 };
 
 struct Decoder
@@ -111,6 +115,9 @@ static bool read_huffman(Decoder& decoder, const uint8_t* data, size_t len);
 static bool read_frame(Decoder& decoder, const uint8_t* data, size_t len);
 static bool read_scan(Decoder& decoder, const uint8_t* header, size_t header_len,
                       const uint8_t* file, size_t file_len, size_t& position);
+static void fill_bits(BitReader& reader);
+static int peek_bits(BitReader& reader, int count);
+static void skip_bits(BitReader& reader, int count);
 static int read_bit(BitReader& reader);
 static int read_bits(BitReader& reader, int count);
 static int decode_huffman(BitReader& reader, const HuffmanTable& table);
@@ -330,6 +337,24 @@ static bool read_huffman(Decoder& decoder, const uint8_t* data, size_t len)
             code <<= 1;
         }
         table.max_code[17] = INT32_MAX;
+
+        // Every bit pattern starting with a short code maps to it.
+        int32_t fast_code = 0;
+        int value = 0;
+        for (int length = 1; length <= HUFFMAN_FAST_BITS; length++)
+        {
+            for (int i = 0; i < counts[length - 1]; i++, value++, fast_code++)
+            {
+                int fill = 1 << (HUFFMAN_FAST_BITS - length);
+                int first = fast_code << (HUFFMAN_FAST_BITS - length);
+                for (int j = 0; j < fill; j++)
+                {
+                    table.fast[(size_t)(first + j)] =
+                        (uint16_t)((length << 8) | table.values[(size_t)value]);
+                }
+            }
+            fast_code <<= 1;
+        }
         position += (size_t)total;
     }
     return true;
@@ -540,11 +565,13 @@ static bool read_scan(Decoder& decoder, const uint8_t* header, size_t header_len
     return true;
 }
 
-static int read_bit(BitReader& reader)
+// Tops the buffer up to at least 25 bits, a byte at a time. A stuffed 0xFF 0x00 is one 0xFF
+// byte (T.81 F.1.2.3); at a marker the data of the segment has ended and zeros are read.
+static void fill_bits(BitReader& reader)
 {
-    if (reader.count == 0)
+    while (reader.count <= 24)
     {
-        uint8_t byte = 0;
+        uint32_t byte = 0;
         if (reader.position < reader.len)
         {
             byte = reader.data[reader.position];
@@ -554,11 +581,11 @@ static int read_bit(BitReader& reader)
                     reader.position + 1 < reader.len ? reader.data[reader.position + 1] : 0;
                 if (next == 0x00)
                 {
-                    reader.position += 2; // a stuffed zero byte (T.81 F.1.2.3)
+                    reader.position += 2;
                 }
                 else
                 {
-                    byte = 0; // a marker: no more data in this segment, read zeros
+                    byte = 0; // a marker: not consumed
                 }
             }
             else
@@ -566,39 +593,66 @@ static int read_bit(BitReader& reader)
                 reader.position++;
             }
         }
-        reader.buffer = byte;
-        reader.count = 8;
+        reader.buffer |= byte << (24 - reader.count);
+        reader.count += 8;
     }
-    reader.count--;
-    return (int)((reader.buffer >> reader.count) & 1);
+}
+
+// The next count bits (1-16) without using them.
+static int peek_bits(BitReader& reader, int count)
+{
+    if (reader.count < count)
+    {
+        fill_bits(reader);
+    }
+    return (int)(reader.buffer >> (32 - count));
+}
+
+static void skip_bits(BitReader& reader, int count)
+{
+    reader.buffer <<= count;
+    reader.count -= count;
+}
+
+static int read_bit(BitReader& reader)
+{
+    return read_bits(reader, 1);
 }
 
 static int read_bits(BitReader& reader, int count)
 {
-    int value = 0;
-    for (int i = 0; i < count; i++)
+    if (count == 0)
     {
-        value = (value << 1) | read_bit(reader);
+        return 0;
     }
+    int value = peek_bits(reader, count);
+    skip_bits(reader, count);
     return value;
 }
 
-// T.81 F.2.2.3: the code is read bit by bit until it fits a length's range.
+// T.81 F.2.2.3: codes up to HUFFMAN_FAST_BITS long come straight from the table's lookup;
+// longer ones are matched length by length against the code ranges.
 static int decode_huffman(BitReader& reader, const HuffmanTable& table)
 {
-    int32_t code = read_bit(reader);
-    int length = 1;
-    while (length <= 16 && code > table.max_code[(size_t)length])
+    int bits = peek_bits(reader, 16);
+    uint16_t fast = table.fast[(size_t)(bits >> (16 - HUFFMAN_FAST_BITS))];
+    if (fast != 0)
     {
-        code = (code << 1) | read_bit(reader);
-        length++;
+        skip_bits(reader, fast >> 8);
+        return fast & 0xFF;
     }
-    if (length > 16)
+    for (int length = HUFFMAN_FAST_BITS + 1; length <= 16; length++)
     {
-        return -1;
+        int32_t code = bits >> (16 - length);
+        if (code <= table.max_code[(size_t)length])
+        {
+            int index =
+                table.first_index[(size_t)length] + (code - table.min_code[(size_t)length]);
+            skip_bits(reader, length);
+            return index >= 0 && index < 256 ? table.values[(size_t)index] : -1;
+        }
     }
-    int index = table.first_index[(size_t)length] + (code - table.min_code[(size_t)length]);
-    return index >= 0 && index < 256 ? table.values[(size_t)index] : -1;
+    return -1;
 }
 
 // T.81 F.2.2.1: a size-bit value whose top bit is 0 is negative.
@@ -858,9 +912,40 @@ static void reconstruct(Decoder& decoder)
 // T.81 A.3.3: the 2-D inverse DCT, done as rows then columns, plus the level shift of 128.
 static void inverse_dct(const Decoder& decoder, const int* coefficients, uint8_t* out, int stride)
 {
+    // Most blocks have few coefficients: a block with only DC is one flat value (C(0)^2 / 4 =
+    // 1/8), and all-zero rows add nothing.
+    bool only_dc = true;
+    for (int i = 1; i < BLOCK_SIZE && only_dc; i++)
+    {
+        only_dc = coefficients[i] == 0;
+    }
+    if (only_dc)
+    {
+        uint8_t value = clamp_byte(coefficients[0] / 8.0 + 128.0);
+        for (int y = 0; y < BLOCK; y++)
+        {
+            memset(out + (size_t)y * (size_t)stride, value, BLOCK);
+        }
+        return;
+    }
+
     double rows[BLOCK_SIZE];
     for (int v = 0; v < BLOCK; v++)
     {
+        const int* row = &coefficients[v * BLOCK];
+        bool empty = true;
+        for (int u = 0; u < BLOCK && empty; u++)
+        {
+            empty = row[u] == 0;
+        }
+        if (empty)
+        {
+            for (int x = 0; x < BLOCK; x++)
+            {
+                rows[v * BLOCK + x] = 0.0;
+            }
+            continue;
+        }
         for (int x = 0; x < BLOCK; x++)
         {
             double sum = 0.0;
@@ -890,6 +975,7 @@ static void inverse_dct(const Decoder& decoder, const int* coefficients, uint8_t
 static void restart(BitReader& reader, Decoder& decoder)
 {
     reader.count = 0;
+    reader.buffer = 0;
     while (reader.position + 1 < reader.len)
     {
         if (reader.data[reader.position] == 0xFF &&

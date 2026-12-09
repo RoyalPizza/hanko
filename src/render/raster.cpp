@@ -4,6 +4,8 @@
 #include <cmath>
 #include <vector>
 
+constexpr double FULL_COVERAGE = 1.0 - 1.0 / 512.0; // rounds to the colour itself
+
 // Coverage of each pixel in the shape's bounding box. Each edge adds signed area to the
 // cells it crosses; a running sum along a row turns that into the winding coverage.
 struct Coverage
@@ -34,6 +36,8 @@ void raster_fill(Bitmap& bitmap, const std::vector<FlatPath>& polygons, FillRule
     }
 
     double source[3] = { color.r * 255.0, color.g * 255.0, color.b * 255.0 };
+    uint8_t solid[3] = { (uint8_t)(source[0] + 0.5), (uint8_t)(source[1] + 0.5),
+                         (uint8_t)(source[2] + 0.5) };
     int width = coverage.rect.x1 - coverage.rect.x0;
     for (int y = coverage.rect.y0; y < coverage.rect.y1; y++)
     {
@@ -42,15 +46,43 @@ void raster_fill(Bitmap& bitmap, const std::vector<FlatPath>& polygons, FillRule
         for (int i = 0; i < width; i++)
         {
             int x = coverage.rect.x0 + i;
-            double a = row[i] * alpha * mask_value(clip, x, y);
+            double a = row[i] * alpha;
             if (a <= 0.0)
             {
                 continue;
             }
+            if (clip.mask != nullptr)
+            {
+                a *= mask_value(clip, x, y);
+                if (a <= 0.0)
+                {
+                    continue;
+                }
+            }
 
-            // "Source over" with straight alpha: on an opaque pixel this is a plain blend, on
-            // a transparent one (an annotation layer) the alpha grows with the coverage.
+            // Fast paths for the common cases: fully covered (the colour replaces the pixel),
+            // and an opaque pixel below (a plain blend, no division).
             uint8_t* pixel = &pixels[(size_t)x * 4];
+            if (a >= FULL_COVERAGE)
+            {
+                pixel[0] = solid[0];
+                pixel[1] = solid[1];
+                pixel[2] = solid[2];
+                pixel[3] = 255;
+                continue;
+            }
+            if (pixel[3] == 255)
+            {
+                for (int channel = 0; channel < 3; channel++)
+                {
+                    pixel[channel] =
+                        (uint8_t)(pixel[channel] + (source[channel] - pixel[channel]) * a + 0.5);
+                }
+                continue;
+            }
+
+            // "Source over" with straight alpha: on a transparent pixel (an annotation layer)
+            // the alpha grows with the coverage.
             double below = pixel[3] / 255.0;
             double result = a + below * (1.0 - a);
             if (result <= 0.0)

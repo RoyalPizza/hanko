@@ -1810,6 +1810,11 @@ static bool decode_image(Renderer& renderer, const PdfObject& resources, const P
         }
     }
 
+    // 8-bit RGB with the default /Decode is already what we draw: copied as it is.
+    bool direct_rgb = !is_mask && space.kind == ColorSpaceKind::RGB && components == 3 &&
+                      bits == 8 && low[0] == 0.0 && low[1] == 0.0 && low[2] == 0.0 &&
+                      high[0] == 1.0 && high[1] == 1.0 && high[2] == 1.0;
+
     out.width = (int)width;
     out.height = (int)height;
     out.pixels.assign((size_t)width * (size_t)height * 4, 255);
@@ -1845,13 +1850,22 @@ static bool decode_image(Renderer& renderer, const PdfObject& resources, const P
             {
                 color = table[raw[0]];
             }
+            else if (direct_rgb)
+            {
+                target[0] = (uint8_t)raw[0];
+                target[1] = (uint8_t)raw[1];
+                target[2] = (uint8_t)raw[2];
+            }
             else
             {
                 color = to_rgb(space, values);
             }
-            target[0] = (uint8_t)(color.r * 255.0 + 0.5);
-            target[1] = (uint8_t)(color.g * 255.0 + 0.5);
-            target[2] = (uint8_t)(color.b * 255.0 + 0.5);
+            if (!direct_rgb || is_mask)
+            {
+                target[0] = (uint8_t)(color.r * 255.0 + 0.5);
+                target[1] = (uint8_t)(color.g * 255.0 + 0.5);
+                target[2] = (uint8_t)(color.b * 255.0 + 0.5);
+            }
 
             if (has_key)
             {
