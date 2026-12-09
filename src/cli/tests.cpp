@@ -744,6 +744,28 @@ static void test_stamps(TestRun& run)
           stamp_fill_text("{date} {time} {author}", settings, when) == "2026-12-08 09:05 Tester",
           "stamp text placeholders");
 
+    // Settings through the INI file: a theme that was set comes back, a missing one stays.
+    settings.theme = "matsuri";
+    settings.stamps_panel_collapsed = true;
+    IniFile settings_file;
+    settings_to_ini(settings, settings_file);
+    IniFile settings_reread;
+    ini_parse(ini_format(settings_file), settings_reread);
+    Settings settings_back;
+    settings_from_ini(settings_reread, settings_back);
+    check(run,
+          settings_back.theme == "matsuri" && settings_back.stamps_panel_collapsed &&
+              settings_back.author == "Tester" && settings_back.date_format == "YYYY-MM-DD",
+          "settings: round trip with the theme and the panel");
+    IniFile old_file;
+    ini_parse("[settings]\nauthor = A\n", old_file);
+    Settings old_settings;
+    settings_from_ini(old_file, old_settings);
+    check(run,
+          old_settings.theme == "graphite" && !old_settings.stamps_panel_collapsed &&
+              old_settings.author == "A",
+          "settings: no theme in the file means the default");
+
     std::string pdf_date;
     check(run,
           pdf_date_from_time(when, pdf_date) && pdf_date.compare(0, 16, "D:20261208090500") == 0,

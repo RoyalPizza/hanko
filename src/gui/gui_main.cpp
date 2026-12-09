@@ -1,6 +1,7 @@
 #include "file.hpp"
 #include "gui/editor.hpp"
 #include "gui/icons.hpp"
+#include "gui/theme.hpp"
 #include "version.hpp"
 #include "gui/tools.hpp"
 #include "log.hpp"
@@ -10,6 +11,7 @@
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
+#include "imgui_internal.h" // the menu bar's top offset
 
 #include <windows.h>
 
@@ -38,26 +40,44 @@ constexpr const wchar_t* APP_NAME = L"Hanko";
 constexpr const char* ERROR_TITLE = "Hanko";
 constexpr const char* CLOSE_TITLE = "Unsaved changes";
 constexpr const char* QUIT_TITLE = "Quit Hanko";
+constexpr const char* TAB_LIST_POPUP = "open files";
+// The UI fonts by ThemeFont, from the Windows fonts folder, each with a second font merged
+// in for the glyphs it lacks or leaves out: Japanese text for Segoe UI, and for the Japanese
+// textbook font the backslash and tilde, which it draws as yen and overline (JIS X 0201).
+struct UiFontFiles
+{
+    const char* main;
+    int face;           // in a font collection (.ttc)
+    bool jis_roman;     // leave out the backslash and tilde
+    const char* second; // merged in, or nullptr
+};
+constexpr UiFontFiles UI_FONT_FILES[THEME_FONT_COUNT] = {
+    { "segoeui.ttf", 0, false, "YuGothR.ttc" },
+    { "UDDigiKyokashoN-R.ttc", 1, true, "segoeui.ttf" }, // face 1: NP, the proportional one
+};
+constexpr ImWchar JIS_ROMAN_GLYPHS[] = { 0x5C, 0x5C, 0x7E, 0x7E, 0 }; // ranges, 0-ended
 constexpr float TOOLBAR_GROUP_GAP = 24.0f;
 constexpr float STAMPS_PANEL_WIDTH = 230.0f;
+constexpr float STAMPS_STRIP_PADDING = 4.0f; // around the unfold button of the folded panel
 constexpr float STATUS_GAP = 24.0f;
 constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before sleeping
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 10;
 constexpr const char* LOG_FILE_NAME = "hanko.log";
 constexpr int SCREENSHOT_FRAMES = 5;    // frames drawn before a --screenshot is taken
+constexpr int TEST_PRESS_FRAME = 2;     // --test-hand: the button goes down on this frame
 constexpr int SOAK_ZOOM_FRAMES = 7;     // --test-soak: a new zoom every so many frames
 constexpr int SOAK_STAMP_FRAMES = 20;   // a stamp placed, then deleted half way
 constexpr int SOAK_REOPEN_FRAMES = 300; // the file closed and opened again
 constexpr double MAX_SOAK_SECONDS = 7.0 * 24.0 * 3600.0;
 constexpr float WINDOW_BUTTON_WIDTH = 46.0f; // like Windows' caption buttons, at 100%
 constexpr float TOP_RESIZE_BAND = 4.0f;      // pixels at the top that resize, at 100%
+constexpr float TITLE_TOP_PADDING = 3.0f;    // above the menus, at 100%
 constexpr float MIN_WINDOW_HEIGHT = 300.0f;  // at 100%
 constexpr float WINDOW_GLYPH_SIZE = 10.0f;   // the window buttons' glyphs, at 100%
 constexpr float WINDOW_RESTORE_SHIFT = 0.4f; // restore: offset of the back square, of half
 constexpr float TITLE_ICON_RADIUS = 0.36f;   // of the title row's height
 constexpr ImU32 TITLE_ICON_COLOR = IM_COL32(200, 30, 36, 255); // the seal's red
-constexpr ImU32 WINDOW_BUTTON_HOVER = IM_COL32(255, 255, 255, 30);
 constexpr ImU32 CLOSE_BUTTON_HOVER = IM_COL32(196, 43, 28, 255);
 // --test-signature: a wave across the pad and a dot after it, in pad points.
 constexpr int TEST_SIGNATURE_POINTS = 200;
@@ -108,7 +128,16 @@ struct Gui
     int select_tab = -1; // make this tab selected on the next frame
     int next_tab_id = 1;
     int close_tab_request = -1; // ask about unsaved changes before closing this tab
-    bool quit_request = false;  // ask about unsaved changes before quitting
+    // Close Others / Close All: ids of the tabs still to close, one at a time, so each with
+    // unsaved changes is asked about. Cancel (or a failed save) drops the rest.
+    std::vector<int> close_queue;
+    bool open_tab_list = false; // --test-tab-list: open the list of open files
+    // --test-hand: the mouse held here (client pixels) every frame, button down if grabbing.
+    bool test_mouse = false;
+    float test_mouse_x = 0.0f;
+    float test_mouse_y = 0.0f;
+    bool test_mouse_down = false;
+    bool quit_request = false; // ask about unsaved changes before quitting
     bool quit_confirmed = false;
     float dpi_scale = 1.0f;
     int idle_frames = 0;
@@ -116,7 +145,8 @@ struct Gui
     HICON icon_small = nullptr;
     bool show_about = false;
     Tools tools;
-    float new_dpi_scale = 0.0f;  // set by WM_DPICHANGED, applied before the next frame
+    float new_dpi_scale = 0.0f;           // set by WM_DPICHANGED, applied before the next frame
+    ImFont* fonts[THEME_FONT_COUNT] = {}; // by ThemeFont; nullptr if missing
     std::string screenshot_path; // --screenshot: save the window after a few frames, then quit
     int frames_drawn = 0;
     // --test-soak seconds: keep zooming, scrolling, placing and deleting markups and reopening
@@ -127,6 +157,7 @@ struct Gui
     // The title row (the menu bar, drawn where the title bar was), in client pixels as of the
     // last frame, for WM_NCHITTEST: the icon, the end of the menus, the window buttons.
     float title_height = 0.0f;
+    float title_menus_top = 0.0f; // the padding above the menus
     float title_menus_end = 0.0f;
     float title_buttons_start = 0.0f;
     float title_button_width = 0.0f;
@@ -146,6 +177,10 @@ static void create_render_target();
 static void destroy_render_target();
 static void setup_imgui(float dpi_scale);
 static void apply_style(float dpi_scale);
+static ImFont* add_font_file(const char* name, int face, bool merge, bool jis_roman);
+static void merge_icon_font();
+static void use_theme_font();
+static void draw_title();
 static void run_frame();
 static DocumentTab* active_tab();
 static bool any_busy();
@@ -158,6 +193,7 @@ static bool is_window_button(WPARAM hit);
 static void leave_room_for_taskbar(HWND hwnd, RECT& client);
 static void press_window_button(WPARAM hit);
 static void draw_toolbar();
+static void toolbar_group_gap();
 static void draw_tabs();
 static void draw_status_bar(float height);
 static void draw_dialogs();
@@ -165,6 +201,11 @@ static void handle_shortcuts();
 static void open_file(const std::string& path);
 static bool save_tab(DocumentTab& tab, bool choose_file);
 static void request_close_tab(int index);
+static void close_queued_tabs();
+static void draw_tab_menu(int index);
+static void draw_tab_list_button(float width);
+static void queue_close_others(int index);
+static void queue_close_all();
 static void close_tab(int index);
 static void show_error(const std::string& message);
 static void open_file_dialog();
@@ -217,6 +258,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     setup_imgui(dpi_scale);
     gui.dpi_scale = dpi_scale;
     tools_init(gui.tools);
+    Theme theme = Theme::GRAPHITE;
+    if (!theme_from_key(gui.tools.settings.theme, theme))
+    {
+        log_warning("unknown theme %s in the settings; using Graphite",
+                    gui.tools.settings.theme.c_str());
+    }
+    gui.tools.theme_request = (int)theme;
     read_command_line();
 
     // Main loop: messages, then one frame. Everything runs on this thread.
@@ -273,6 +321,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
                 viewer_set_dpi_scale(tab.viewer, gui.new_dpi_scale);
             }
             gui.new_dpi_scale = 0.0f;
+        }
+
+        if (gui.tools.theme_request >= 0 && gui.tools.theme_request < THEME_COUNT)
+        {
+            theme_apply((Theme)gui.tools.theme_request, gui.dpi_scale);
+            use_theme_font();
+            gui.tools.theme_request = -1;
         }
 
         soak_step();
@@ -406,6 +461,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             // Until the next frame lays the title row out again, hit tests use it rescaled.
             float ratio = gui.new_dpi_scale / gui.dpi_scale;
             gui.title_height *= ratio;
+            gui.title_menus_top *= ratio;
             gui.title_menus_end *= ratio;
             gui.title_button_width *= ratio;
             gui.title_buttons_start =
@@ -517,55 +573,90 @@ static void setup_imgui(float dpi_scale)
 
     apply_style(dpi_scale);
 
-    // Segoe UI is on every Windows; fall back to ImGui's built-in font.
-    std::string folder = file_windows_folder();
-    if (!folder.empty())
+    // One font per ThemeFont, each with the icons merged in; Segoe UI is on every Windows,
+    // and ImGui's built-in font stands in for any that is missing.
+    for (int i = 0; i < THEME_FONT_COUNT; i++)
     {
-        std::string font_path = folder + "Fonts\\segoeui.ttf";
-        std::vector<wchar_t> wide_font_path;
-        if (utf8_to_wide(font_path, wide_font_path) &&
-            GetFileAttributesW(wide_font_path.data()) != INVALID_FILE_ATTRIBUTES)
+        const UiFontFiles& files = UI_FONT_FILES[i];
+        gui.fonts[i] = add_font_file(files.main, files.face, false, files.jis_roman);
+        if (gui.fonts[i] == nullptr)
         {
-            io.Fonts->AddFontFromFileTTF(font_path.c_str(), UI_FONT_SIZE);
+            continue;
         }
+        if (files.second != nullptr)
+        {
+            add_font_file(files.second, 0, true, false);
+        }
+        merge_icon_font();
     }
-    if (io.Fonts->Fonts.empty())
+    if (gui.fonts[(int)ThemeFont::SEGOE] == nullptr)
     {
-        io.Fonts->AddFontDefault();
+        gui.fonts[(int)ThemeFont::SEGOE] = io.Fonts->AddFontDefault();
+        merge_icon_font();
     }
-    // The icon font is a resource in the exe (gui.rc); the atlas reads it in place.
-    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(RESOURCE_ICON_FONT), RT_RCDATA);
-    HGLOBAL loaded = resource != nullptr ? LoadResource(nullptr, resource) : nullptr;
-    void* font_data = loaded != nullptr ? LockResource(loaded) : nullptr;
-    DWORD font_size = resource != nullptr ? SizeofResource(nullptr, resource) : 0;
-    if (font_data != nullptr && font_size > 0)
-    {
-        ImFontConfig icons;
-        icons.MergeMode = true;
-        icons.FontDataOwnedByAtlas = false;  // resource memory, never freed
-        icons.GlyphMinAdvanceX = ICON_WIDTH; // same width for every icon, so buttons line up
-        icons.GlyphOffset.y = ICON_OFFSET_Y;
-        io.Fonts->AddFontFromMemoryTTF(font_data, (int)font_size, ICON_SIZE, &icons);
-    }
-    else
-    {
-        log_warning("the icon font resource is missing; toolbar icons won't show");
-    }
+    use_theme_font();
 
     ImGui_ImplWin32_Init(gui.hwnd);
     ImGui_ImplDX11_Init(gui.device, gui.context);
 }
 
+// A font (face in a collection) from the Windows fonts folder, at the UI size; merged into the
+// last one (for the glyphs it lacks) if merge; without the backslash and tilde if jis_roman.
+// nullptr if the file isn't there.
+static ImFont* add_font_file(const char* name, int face, bool merge, bool jis_roman)
+{
+    std::string folder = file_windows_folder();
+    if (folder.empty())
+    {
+        return nullptr;
+    }
+    std::string path = folder + "Fonts\\" + name;
+    std::vector<wchar_t> wide_path;
+    if (!utf8_to_wide(path, wide_path) ||
+        GetFileAttributesW(wide_path.data()) == INVALID_FILE_ATTRIBUTES)
+    {
+        log_warning("font %s not found", name);
+        return nullptr;
+    }
+    ImFontConfig config;
+    config.MergeMode = merge;
+    config.FontNo = face;
+    config.GlyphExcludeRanges = jis_roman ? JIS_ROMAN_GLYPHS : nullptr;
+    return ImGui::GetIO().Fonts->AddFontFromFileTTF(path.c_str(), UI_FONT_SIZE, &config);
+}
+
+// The icon font, merged into the last font. It is a resource in the exe (gui.rc); the atlas
+// reads it in place.
+static void merge_icon_font()
+{
+    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(RESOURCE_ICON_FONT), RT_RCDATA);
+    HGLOBAL loaded = resource != nullptr ? LoadResource(nullptr, resource) : nullptr;
+    void* font_data = loaded != nullptr ? LockResource(loaded) : nullptr;
+    DWORD font_size = resource != nullptr ? SizeofResource(nullptr, resource) : 0;
+    if (font_data == nullptr || font_size == 0)
+    {
+        log_warning("the icon font resource is missing; toolbar icons won't show");
+        return;
+    }
+    ImFontConfig icons;
+    icons.MergeMode = true;
+    icons.FontDataOwnedByAtlas = false;  // resource memory, never freed
+    icons.GlyphMinAdvanceX = ICON_WIDTH; // same width for every icon, so buttons line up
+    icons.GlyphOffset.y = ICON_OFFSET_Y;
+    ImGui::GetIO().Fonts->AddFontFromMemoryTTF(font_data, (int)font_size, ICON_SIZE, &icons);
+}
+
+// The current theme's font for the next frames.
+static void use_theme_font()
+{
+    ImFont* font = gui.fonts[(int)theme_colors().font];
+    ImGui::GetIO().FontDefault = font != nullptr ? font : gui.fonts[(int)ThemeFont::SEGOE];
+}
+
 // Sizes are scaled once into the style, so a new scale starts from a fresh style.
 static void apply_style(float dpi_scale)
 {
-    ImGuiStyle& style = ImGui::GetStyle();
-    style = ImGuiStyle();
-    ImGui::StyleColorsDark();
-    style.WindowRounding = 0.0f;
-    style.FrameRounding = 3.0f;
-    style.ScaleAllSizes(dpi_scale);
-    style.FontScaleDpi = dpi_scale;
+    theme_apply(theme_current(), dpi_scale);
 }
 
 static void run_frame()
@@ -576,9 +667,18 @@ static void run_frame()
         gui.dropped_file.clear();
         open_file(path);
     }
+    close_queued_tabs();
 
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    if (gui.test_mouse)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(gui.test_mouse_x, gui.test_mouse_y);
+        // Pressed once the pages are laid out, as a person's click would be.
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left,
+                               gui.test_mouse_down && gui.frames_drawn >= TEST_PRESS_FRAME);
+    }
     ImGui::NewFrame();
 
     handle_shortcuts();
@@ -590,22 +690,39 @@ static void run_frame()
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar |
                              ImGuiWindowFlags_NoBringToFrontOnFocus;
+    // Room above the menus. Dear ImGui has no public setting for it; this is what
+    // BeginMainMenuBar does for its safe area.
+    ImGuiContext* context = ImGui::GetCurrentContext();
+    context->NextWindowData.MenuBarOffsetMinVal = ImVec2(0.0f, TITLE_TOP_PADDING * gui.dpi_scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("main", nullptr, flags);
     ImGui::PopStyleVar();
+    context->NextWindowData.MenuBarOffsetMinVal = ImVec2(0.0f, 0.0f);
 
     draw_menu();
     draw_toolbar();
     float status_height = ImGui::GetFrameHeight();
     ImVec2 available = ImGui::GetContentRegionAvail();
-    float panel_width = STAMPS_PANEL_WIDTH * gui.dpi_scale;
+    // The stamps panel, or folded a strip just wide enough for its unfold button.
+    bool collapsed = tools_stamps_panel_collapsed(gui.tools);
+    float strip_padding = STAMPS_STRIP_PADDING * gui.dpi_scale;
+    float panel_width = collapsed ? ImGui::GetFrameHeight() + 2.0f * strip_padding
+                                  : STAMPS_PANEL_WIDTH * gui.dpi_scale;
     float documents_width = available.x - panel_width;
     ImGui::BeginChild("documents", ImVec2(documents_width, available.y - status_height));
     draw_tabs();
     ImGui::EndChild();
     ImGui::SameLine(0.0f, 0.0f);
+    if (collapsed)
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(strip_padding, strip_padding));
+    }
     ImGui::BeginChild("stamps panel", ImVec2(panel_width, available.y - status_height),
                       ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    if (collapsed)
+    {
+        ImGui::PopStyleVar();
+    }
     tools_draw_stamps_panel(gui.tools, gui.device, gui.dpi_scale);
     ImGui::EndChild();
     draw_status_bar(status_height);
@@ -676,7 +793,7 @@ static void draw_menu()
         return;
     }
 
-    float height = ImGui::GetFrameHeight(); // the menu bar's height
+    float height = ImGui::GetFrameHeight(); // the menus' row, under the top padding
     ImVec2 top_left = ImGui::GetCursorScreenPos();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     float icon_size = height;
@@ -686,7 +803,8 @@ static void draw_menu()
     draw->AddText(ImVec2(center.x - glyph.x / 2.0f, center.y - glyph.y / 2.0f), IM_COL32_WHITE,
                   ICON_STAMP);
     ImGui::Dummy(ImVec2(icon_size, icon_size));
-    gui.title_height = height;
+    gui.title_menus_top = top_left.y - ImGui::GetWindowPos().y;
+    gui.title_height = gui.title_menus_top + height; // the whole row, for the window buttons
 
     DocumentTab* tab = active_tab();
     bool open = tab != nullptr && tab->viewer.open;
@@ -724,7 +842,9 @@ static void draw_menu()
         }
         ImGui::Separator();
         ImGui::MenuItem("Allow editing existing markups", nullptr, &tab->allow_editing);
-        if (ImGui::MenuItem("Properties", nullptr, gui.tools.show_properties))
+        // Only for a selection; an open window can always be closed from here.
+        bool can_show = gui.tools.show_properties || editor_selected_count(*tab) > 0;
+        if (ImGui::MenuItem("Properties", nullptr, gui.tools.show_properties, can_show))
         {
             if (gui.tools.show_properties)
             {
@@ -742,16 +862,15 @@ static void draw_menu()
         struct ToolItem
         {
             const char* label;
-            const char* key;
             Tool tool;
         };
-        const ToolItem items[] = { { "Select", "V", Tool::SELECT },    { "Hand", "H", Tool::HAND },
-                                   { "Text", "T", Tool::TEXT },        { "Date", "D", Tool::DATE },
-                                   { "Line", "L", Tool::LINE },        { "Pen", "P", Tool::PEN },
-                                   { "Snapshot", "S", Tool::SNAPSHOT } };
+        const ToolItem items[] = { { "Select", Tool::SELECT },    { "Hand", Tool::HAND },
+                                   { "Text", Tool::TEXT },        { "Date", Tool::DATE },
+                                   { "Line", Tool::LINE },        { "Pen", Tool::PEN },
+                                   { "Snapshot", Tool::SNAPSHOT } };
         for (const ToolItem& item : items)
         {
-            if (ImGui::MenuItem(item.label, item.key, gui.tools.tool == item.tool))
+            if (ImGui::MenuItem(item.label, nullptr, gui.tools.tool == item.tool))
             {
                 tools_select(gui.tools, item.tool);
             }
@@ -826,8 +945,26 @@ static void draw_menu()
     }
     gui.title_menus_end = ImGui::GetCursorScreenPos().x;
 
+    draw_title();
     draw_window_buttons();
     ImGui::EndMenuBar();
+}
+
+// The theme's name for the app, if it has one (e.g. はんこ), in the middle of the title row in
+// its accent colour. Only drawn, so the row still drags the window there.
+static void draw_title()
+{
+    const char* title = theme_colors().title;
+    if (title[0] == '\0')
+    {
+        return;
+    }
+    ImVec2 size = ImGui::CalcTextSize(title);
+    float middle = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() / 2.0f;
+    float left = std::max(middle - size.x / 2.0f, gui.title_menus_end);
+    float top = ImGui::GetWindowPos().y + gui.title_menus_top +
+                (ImGui::GetFrameHeight() - size.y) / 2.0f; // in line with the menus
+    ImGui::GetWindowDrawList()->AddText(ImVec2(left, top), theme_colors().accent, title);
 }
 
 // Minimize, maximize (or restore) and close, at the right end of the title row, the size of
@@ -855,7 +992,8 @@ static void draw_window_buttons()
         ImVec2 max(min.x + width, top + height);
         if (gui.hovered_button == codes[i])
         {
-            ImU32 hover = codes[i] == HTCLOSE ? CLOSE_BUTTON_HOVER : WINDOW_BUTTON_HOVER;
+            ImU32 hover =
+                codes[i] == HTCLOSE ? CLOSE_BUTTON_HOVER : theme_colors().window_button_hover;
             draw->AddRectFilled(min, max, hover);
         }
 
@@ -1049,7 +1187,17 @@ static void draw_toolbar()
     DocumentTab* tab = active_tab();
     bool open = tab != nullptr && tab->viewer.open;
     ImGuiStyle& style = ImGui::GetStyle();
-    ImGui::SetCursorPos(ImVec2(style.ItemSpacing.x, ImGui::GetCursorPosY() + style.ItemSpacing.y));
+    // The same space above and below the buttons, so they sit in the middle of the row.
+    float top = ImGui::GetCursorPosY();
+    float space = style.ItemSpacing.y;
+    ImGui::SetCursorPos(ImVec2(style.ItemSpacing.x, top + space));
+    // Flat: buttons show a background only under the mouse or when active.
+    bool flat = theme_colors().flat_toolbar;
+    if (flat)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    }
 
     if (ImGui::Button(ICON_OPEN))
     {
@@ -1065,10 +1213,12 @@ static void draw_toolbar()
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Save (Ctrl+S)");
 
-    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    toolbar_group_gap();
     tools_draw_toolbar(gui.tools);
+    toolbar_group_gap();
+    tools_draw_options(gui.tools);
 
-    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    toolbar_group_gap();
     ImGui::BeginDisabled(!open);
     if (ImGui::Button(ICON_ZOOM_OUT))
     {
@@ -1090,17 +1240,38 @@ static void draw_toolbar()
     }
     ImGui::SetItemTooltip("Fit width");
 
-    ImGui::SameLine(0.0f, TOOLBAR_GROUP_GAP);
+    toolbar_group_gap();
+    if (flat)
+    {
+        // The checkbox keeps its edge, so its box shows on light themes.
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
     bool unused = false;
     bool* allow = open ? &tab->allow_editing : &unused;
-    if (ImGui::Button(*allow ? ICON_UNLOCKED " Existing markups editable"
-                             : ICON_LOCKED " Existing markups locked"))
-    {
-        *allow = !*allow;
-    }
-    ImGui::SetItemTooltip("Markups already in the file are read-only unless this is unlocked");
+    ImGui::Checkbox("Edit existing", allow);
+    ImGui::SetItemTooltip(
+        "Allow moving, resizing and deleting markups that were already in the "
+        "file.\nOff: they stay as they are; new markups can still be placed and changed.");
     ImGui::EndDisabled();
-    ImGui::Dummy(ImVec2(0.0f, style.ItemSpacing.y));
+    ImGui::SetCursorPosY(top + space + ImGui::GetFrameHeight() + space);
+}
+
+// The space between toolbar groups; flat toolbars get a thin divider in it.
+static void toolbar_group_gap()
+{
+    float gap = TOOLBAR_GROUP_GAP * gui.dpi_scale;
+    ImGui::SameLine(0.0f, gap);
+    if (!theme_colors().flat_toolbar)
+    {
+        return;
+    }
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    float x = std::floor(at.x - gap / 2.0f) + 0.5f;
+    float inset = ImGui::GetStyle().FramePadding.y;
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(x, at.y + inset),
+                                        ImVec2(x, at.y + ImGui::GetFrameHeight() - inset),
+                                        ImGui::GetColorU32(ImGuiCol_Separator));
 }
 
 static void draw_tabs()
@@ -1112,8 +1283,18 @@ static void draw_tabs()
         return;
     }
 
-    if (!ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_AutoSelectNewTabs |
-                                        ImGuiTabBarFlags_FittingPolicyScroll))
+    // The list of open files, a button at the right end of the tab row. The row is made
+    // narrower to leave room for it: Dear ImGui sizes a tab bar to the work rectangle when it
+    // begins, and has no public setting for that.
+    float list_width = ImGui::GetFrameHeight();
+    draw_tab_list_button(list_width);
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    float work_right = window->WorkRect.Max.x;
+    window->WorkRect.Max.x -= list_width;
+    bool bar = ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_AutoSelectNewTabs |
+                                              ImGuiTabBarFlags_FittingPolicyScroll);
+    window->WorkRect.Max.x = work_right;
+    if (!bar)
     {
         return;
     }
@@ -1126,6 +1307,7 @@ static void draw_tabs()
         ImGuiTabItemFlags flags = gui.select_tab == (int)i ? ImGuiTabItemFlags_SetSelected : 0;
         bool open = ImGui::BeginTabItem(label.c_str(), &keep, flags);
         ImGui::SetItemTooltip("%s", editor_file_name(tab).c_str());
+        draw_tab_menu((int)i);
         if (open)
         {
             if (gui.active != (int)i)
@@ -1157,11 +1339,7 @@ static void draw_status_bar(float height)
     if (tab != nullptr && tab->viewer.open)
     {
         const Viewer& viewer = tab->viewer;
-        int selected = 0;
-        for (const EditorMarkup& markup : tab->markups)
-        {
-            selected += markup.selected && !markup.deleted ? 1 : 0;
-        }
+        int selected = editor_selected_count(*tab);
         ImGui::Text("Page %d of %d", viewer.current_page + 1, (int)viewer.document.pages.size());
         ImGui::SameLine(0.0f, STATUS_GAP);
         ImGui::Text("%d%%", viewer_zoom_percent(viewer));
@@ -1239,12 +1417,16 @@ static void draw_dialogs()
         else
         {
             DocumentTab& tab = gui.tabs[(size_t)index];
-            ImGui::Text("%s has unsaved changes.", editor_title(tab).c_str());
+            ImGui::Text("%s has unsaved changes.", editor_file_name(tab).c_str());
             if (ImGui::Button("Save"))
             {
                 if (save_tab(tab, false))
                 {
                     close_tab(index);
+                }
+                else
+                {
+                    gui.close_queue.clear();
                 }
                 gui.close_tab_request = -1;
                 ImGui::CloseCurrentPopup();
@@ -1260,6 +1442,7 @@ static void draw_dialogs()
             if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
             {
                 gui.close_tab_request = -1;
+                gui.close_queue.clear();
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -1449,6 +1632,107 @@ static void request_close_tab(int index)
     close_tab(index);
 }
 
+// Closes the queued tabs (Close Others / Close All) until one has unsaved changes; that one
+// waits for its question to be answered. Between frames, so no tab is closed while drawn.
+static void close_queued_tabs()
+{
+    while (!gui.close_queue.empty() && gui.close_tab_request < 0)
+    {
+        int id = gui.close_queue.front();
+        gui.close_queue.erase(gui.close_queue.begin());
+        for (size_t i = 0; i < gui.tabs.size(); i++)
+        {
+            if (gui.tabs[i].id == id)
+            {
+                request_close_tab((int)i);
+                break;
+            }
+        }
+    }
+}
+
+// The ⌄ button at the right end of the tab row and its list of every open file; picking one
+// selects its tab. Leaves the cursor where it was, for the tab row.
+static void draw_tab_list_button(float width)
+{
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    ImGui::SetCursorScreenPos(ImVec2(right - width, start.y));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    if (ImGui::Button(ICON_TAB_LIST, ImVec2(width, width)) || gui.open_tab_list)
+    {
+        ImGui::OpenPopup(TAB_LIST_POPUP);
+        gui.open_tab_list = false;
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("All open files");
+    ImVec2 below(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y);
+
+    ImGui::SetNextWindowPos(below, ImGuiCond_Appearing, ImVec2(1.0f, 0.0f));
+    if (ImGui::BeginPopup(TAB_LIST_POPUP))
+    {
+        for (size_t i = 0; i < gui.tabs.size(); i++)
+        {
+            DocumentTab& tab = gui.tabs[i];
+            std::string label = editor_file_name(tab) + (tab.dirty ? " *" : "") + "##list" +
+                                std::to_string(tab.id);
+            if (ImGui::Selectable(label.c_str(), gui.active == (int)i))
+            {
+                gui.select_tab = (int)i;
+            }
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::SetCursorScreenPos(start);
+}
+
+// Right click on a tab: Close, Close Others, Close All.
+static void draw_tab_menu(int index)
+{
+    if (!ImGui::BeginPopupContextItem())
+    {
+        return;
+    }
+    if (ImGui::MenuItem("Close", "Ctrl+W"))
+    {
+        gui.close_queue = { gui.tabs[(size_t)index].id };
+    }
+    if (ImGui::MenuItem("Close Others", nullptr, false, gui.tabs.size() > 1))
+    {
+        queue_close_others(index);
+    }
+    if (ImGui::MenuItem("Close All"))
+    {
+        queue_close_all();
+    }
+    ImGui::EndPopup();
+}
+
+// Every tab but this one, to be closed one at a time.
+static void queue_close_others(int index)
+{
+    gui.close_queue.clear();
+    for (size_t i = 0; i < gui.tabs.size(); i++)
+    {
+        if ((int)i != index)
+        {
+            gui.close_queue.push_back(gui.tabs[i].id);
+        }
+    }
+}
+
+// Every tab, to be closed one at a time.
+static void queue_close_all()
+{
+    gui.close_queue.clear();
+    for (const DocumentTab& tab : gui.tabs)
+    {
+        gui.close_queue.push_back(tab.id);
+    }
+}
+
 // The selected tab stays selected; closing the selected tab selects its neighbour.
 static void close_tab(int index)
 {
@@ -1519,12 +1803,15 @@ static bool save_file_dialog(std::string& path)
     return utf8_from_wide(file_name.data(), path);
 }
 
-// hanko.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]
+// hanko.exe [file.pdf ...] [--zoom percent] [--page number] [--allow-editing] [--select n]
 // [--test-move dx dy] [--test-delete] [--test-text x y text] [--test-date x y]
 // [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-snapshot x y width height px py]
 // [--test-resize handle dx dy]
 // [--test-save-stamp] [--save-as out.pdf] [--test-soak seconds] [--test-signature]
-// [--screenshot out.bmp]. All but the file are for checking the GUI without a person.
+// [--theme name] [--test-settings] [--test-collapse] [--test-close-others] [--test-close-all]
+// [--test-tab-list] [--test-hand x y grab]
+// [--screenshot out.bmp]. All but the file are for checking the GUI without a
+// person.
 static void read_command_line()
 {
     int count = 0;
@@ -1534,7 +1821,9 @@ static void read_command_line()
         return;
     }
 
-    std::string file;
+    std::vector<std::string> files; // each opens in its own tab; the last is selected
+    bool close_others = false;
+    bool close_all = false;
     int zoom_percent = 0;
     int page_number = 0;
     bool allow_editing = false;
@@ -1617,9 +1906,67 @@ static void read_command_line()
             i++;
             continue;
         }
+        if (argument == "--test-hand" && values_follow(arguments, count, i, 3))
+        {
+            std::string values[3];
+            for (int k = 0; k < 3; k++)
+            {
+                utf8_from_wide(arguments[i + 1 + k], values[k]);
+            }
+            tools_select(gui.tools, Tool::HAND);
+            gui.test_mouse = true;
+            gui.test_mouse_x = (float)atof(values[0].c_str());
+            gui.test_mouse_y = (float)atof(values[1].c_str());
+            gui.test_mouse_down = atoi(values[2].c_str()) != 0;
+            i += 3;
+            continue;
+        }
+        if (argument == "--test-tab-list")
+        {
+            gui.open_tab_list = true;
+            continue;
+        }
+        if (argument == "--test-close-others")
+        {
+            close_others = true;
+            continue;
+        }
+        if (argument == "--test-close-all")
+        {
+            close_all = true;
+            continue;
+        }
         if (argument == "--test-delete")
         {
             delete_selected = true;
+            continue;
+        }
+        if (argument == "--theme" && values_follow(arguments, count, i, 1))
+        {
+            // For this run only; the settings file keeps its theme.
+            std::string key;
+            utf8_from_wide(arguments[i + 1], key);
+            Theme theme = Theme::GRAPHITE;
+            if (theme_from_key(key, theme))
+            {
+                gui.tools.theme_request = (int)theme;
+            }
+            else
+            {
+                log_warning("unknown theme %s", key.c_str());
+            }
+            i++;
+            continue;
+        }
+        if (argument == "--test-collapse")
+        {
+            // Folded for this run only; the settings file isn't written.
+            gui.tools.settings.stamps_panel_collapsed = true;
+            continue;
+        }
+        if (argument == "--test-settings")
+        {
+            gui.tools.show_settings = true;
             continue;
         }
         if (argument == "--test-signature")
@@ -1690,7 +2037,7 @@ static void read_command_line()
             log_warning("unknown option or missing value: %s", argument.c_str());
             continue;
         }
-        file = argument;
+        files.push_back(argument);
     }
     LocalFree(arguments);
 
@@ -1698,7 +2045,7 @@ static void read_command_line()
     {
         test_signature();
     }
-    if (!file.empty())
+    for (const std::string& file : files)
     {
         open_file(file);
     }
@@ -1805,6 +2152,16 @@ static void read_command_line()
     if (!save_as.empty() && !editor_save(*tab, save_as))
     {
         log_error("test: can't save to %s", save_as.c_str());
+    }
+
+    // Last, so markups placed above make the tab unsaved and its question shows.
+    if (close_others)
+    {
+        queue_close_others(gui.active);
+    }
+    if (close_all)
+    {
+        queue_close_all();
     }
 }
 

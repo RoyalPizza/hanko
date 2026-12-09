@@ -73,6 +73,9 @@ struct Tools
     float properties_rect[4] = {};   // where it was last drawn: x0 y0 x1 y1, screen pixels
 
     bool show_settings = false;
+    int settings_theme = 0; // the Theme picked in the settings dialog
+    int theme_before = 0;   // the Theme when the dialog opened, for Cancel
+    int theme_request = -1; // a Theme to switch to before the next frame, or -1
     char author[MAX_STAMP_NAME] = {};
     char date_format[MAX_STAMP_NAME] = {};
 };
@@ -87,19 +90,26 @@ void tools_shutdown(Tools& tools);
 void tools_select(Tools& tools, Tool tool);
 void tools_select_stamp(Tools& tools, int index);
 
-// The toolbar buttons for the tools, colour and sizes (part of the main toolbar).
+// The toolbar buttons for the tools (part of the main toolbar).
 void tools_draw_toolbar(Tools& tools);
 
-// Keys V T D L P for the tools, 1-9 for the first nine stamps, Escape back to Select. Only
-// when no text field has the keyboard.
+// The colour and sizes for new markups (part of the main toolbar, after the tools).
+void tools_draw_options(Tools& tools);
+
+// Keys 1-9 pick the first nine stamps, Escape goes back to Select. Only when no text field
+// has the keyboard. The tools have no keys (owner's choice).
 void tools_handle_keys(Tools& tools);
 
 // The stamps panel: number, name and preview of each stamp; click to use, drag to reorder,
-// right click to rename or delete.
+// right click to rename or delete. A button in its header folds it to a strip (the settings
+// remember it; see tools_stamps_panel_collapsed).
 void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scale);
 
 // Settings, the name question for "Save as stamp" and the signature pad. Call once per frame.
 void tools_draw_dialogs(Tools& tools);
+
+// True if the stamps panel is folded to a strip.
+bool tools_stamps_panel_collapsed(const Tools& tools);
 
 // Opens the signature pad: sign with the mouse or a pen, and it is saved as an ink stamp.
 void tools_new_signature(Tools& tools);

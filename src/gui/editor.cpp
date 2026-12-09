@@ -136,16 +136,20 @@ std::string editor_file_name(const DocumentTab& tab)
     return file_name(tab.viewer.path);
 }
 
-std::string editor_title(const DocumentTab& tab)
-{
-    std::string name = file_name(tab.viewer.path);
-    return tab.dirty ? name + " *" : name;
-}
-
 std::string editor_short_title(const DocumentTab& tab)
 {
     std::string name = shorten_name(file_name(tab.viewer.path));
     return tab.dirty ? name + " *" : name;
+}
+
+int editor_selected_count(const DocumentTab& tab)
+{
+    int count = 0;
+    for (const EditorMarkup& markup : tab.markups)
+    {
+        count += markup.selected && !markup.deleted ? 1 : 0;
+    }
+    return count;
 }
 
 bool editor_markup_editable(const DocumentTab& tab, const EditorMarkup& markup)
@@ -1256,12 +1260,7 @@ static void draw_handles(DocumentTab& tab)
     ImDrawList* draw = ImGui::GetWindowDrawList();
     if (spots.size() >= 4)
     {
-        int count = 0;
-        for (const EditorMarkup& markup : tab.markups)
-        {
-            count += markup.selected && !markup.deleted ? 1 : 0;
-        }
-        if (count > 1)
+        if (editor_selected_count(tab) > 1)
         {
             draw->AddRect(spots[0].position, spots[2].position, SELECTED_COLOR);
         }
@@ -1298,7 +1297,7 @@ static void draw_context_menu(DocumentTab& tab, Tools& tools)
     }
     if (!editable)
     {
-        ImGui::TextDisabled("Read-only: turn on \"Allow editing existing markups\"");
+        ImGui::TextDisabled("Read-only: tick \"Edit existing\" in the toolbar");
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Properties"))

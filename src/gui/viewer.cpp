@@ -1,7 +1,11 @@
 #include "gui/viewer.hpp"
 
+#include "gui/icons.hpp"
+#include "gui/theme.hpp"
+
 #include "imgui.h"
 
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 
@@ -16,10 +20,13 @@ constexpr double MAX_ZOOM = 16.0;
 constexpr double ZOOM_STEPS[] = { 0.1,  0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1,  1.25, 1.5,
                                   1.75, 2.0,  2.5,  3.0, 4.0,  5.0,  6.0, 8.0, 12.0, 16.0 };
 constexpr double ZOOM_STEP_EPSILON = 0.001;
-constexpr ImU32 BACKGROUND_COLOR = IM_COL32(70, 70, 74, 255);
 constexpr ImU32 PAGE_COLOR = IM_COL32(255, 255, 255, 255);
-constexpr ImU32 SHADOW_COLOR = IM_COL32(0, 0, 0, 90);
-constexpr ImU32 HINT_COLOR = IM_COL32(200, 200, 200, 255);
+// The pan cursor, drawn by us (Windows has no grab cursor; its "hand" is the pointing finger
+// for links): an icon this many times the font size, outlined this many pixels.
+constexpr float PAN_CURSOR_SCALE = 1.3f;
+constexpr float PAN_CURSOR_OUTLINE = 1.0f;
+constexpr ImU32 PAN_CURSOR_FILL = IM_COL32(255, 255, 255, 255);
+constexpr ImU32 PAN_CURSOR_EDGE = IM_COL32(0, 0, 0, 255);
 constexpr int RENDERS_PER_FRAME = 1; // more pages wait a frame, showing their old texture scaled
 
 static void compute_layout(Viewer& viewer, double zoom, float view_width, ViewerLayout& layout);
@@ -33,6 +40,8 @@ static bool update_texture(Viewer& viewer, ID3D11Device* device, size_t index,
 static void grow_around(int visible_start, int visible_end, int limit, int margin, int& start,
                         int& end);
 static bool rect_contains(const IntRect& outer, const IntRect& inner);
+static void draw_background_pattern();
+static void draw_pan_cursor(bool grabbing);
 static void draw_hint(const char* text);
 
 bool viewer_open(Viewer& viewer, const std::string& path)
@@ -156,8 +165,9 @@ bool viewer_begin(Viewer& viewer, ID3D11Device* device)
     ImVec2 available = ImGui::GetContentRegionAvail();
     if (!viewer.open)
     {
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, BACKGROUND_COLOR);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, theme_colors().viewer_background);
         ImGui::BeginChild("empty", available);
+        draw_background_pattern();
         draw_hint("Open a PDF with File > Open (Ctrl+O), or drop one on this window.");
         ImGui::EndChild();
         ImGui::PopStyleColor();
@@ -275,8 +285,9 @@ bool viewer_begin(Viewer& viewer, ID3D11Device* device)
     ImGuiWindowFlags flags = ImGuiWindowFlags_HorizontalScrollbar |
                              ImGuiWindowFlags_AlwaysVerticalScrollbar |
                              ImGuiWindowFlags_NoScrollWithMouse; // the wheel zooms
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, BACKGROUND_COLOR);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, theme_colors().viewer_background);
     ImGui::BeginChild("pages", available, ImGuiChildFlags_None, flags);
+    draw_background_pattern();
 
     ImVec2 origin = ImGui::GetWindowPos();
     ImVec2 window_size = ImGui::GetWindowSize();
@@ -306,7 +317,7 @@ bool viewer_begin(Viewer& viewer, ID3D11Device* device)
     }
     if (viewer.panning || (viewer.left_button_pans && in_pages))
     {
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        draw_pan_cursor(viewer.panning);
     }
     if (viewer.panning && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f))
     {
@@ -347,7 +358,7 @@ bool viewer_begin(Viewer& viewer, ID3D11Device* device)
                               corner_y + (float)layout.height[i] };
         draw->AddRectFilled(ImVec2(corner.x + SHADOW_OFFSET, corner.y + SHADOW_OFFSET),
                             ImVec2(far_corner.x + SHADOW_OFFSET, far_corner.y + SHADOW_OFFSET),
-                            SHADOW_COLOR);
+                            theme_colors().page_shadow);
         draw->AddRectFilled(corner, far_corner, PAGE_COLOR);
 
         IntRect visible_area = { (int)std::floor(std::fmax(visible_x0, x0) - x0),
@@ -567,6 +578,43 @@ static bool rect_contains(const IntRect& outer, const IntRect& inner)
            inner.y1 <= outer.y1;
 }
 
+// An open hand, or a closed one while dragging, centred on the mouse in place of the system
+// cursor; white with a dark edge so it shows on pages and backgrounds alike.
+static void draw_pan_cursor(bool grabbing)
+{
+    ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+    const char* icon = grabbing ? ICON_GRAB : ICON_HAND;
+    float size = ImGui::GetFontSize() * PAN_CURSOR_SCALE;
+    ImFont* font = ImGui::GetFont();
+    ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, icon);
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    ImVec2 at(std::floor(mouse.x - extent.x / 2.0f), std::floor(mouse.y - extent.y / 2.0f));
+    ImDrawList* draw = ImGui::GetForegroundDrawList();
+    float edge = std::fmax(1.0f, PAN_CURSOR_OUTLINE * ImGui::GetStyle().FontScaleDpi);
+    for (int dy = -1; dy <= 1; dy++)
+    {
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            if (dx != 0 || dy != 0)
+            {
+                draw->AddText(font, size, ImVec2(at.x + dx * edge, at.y + dy * edge),
+                              PAN_CURSOR_EDGE, icon);
+            }
+        }
+    }
+    draw->AddText(font, size, at, PAN_CURSOR_FILL, icon);
+}
+
+// The theme's pattern behind the pages, over the visible part of the view; it stays put while
+// the pages scroll over it.
+static void draw_background_pattern()
+{
+    ImVec2 min = ImGui::GetWindowPos();
+    ImVec2 size = ImGui::GetWindowSize();
+    theme_draw_pattern(ImGui::GetWindowDrawList(), min, ImVec2(min.x + size.x, min.y + size.y),
+                       ImGui::GetStyle().FontScaleDpi);
+}
+
 static void draw_hint(const char* text)
 {
     ImVec2 size = ImGui::GetWindowSize();
@@ -574,5 +622,5 @@ static void draw_hint(const char* text)
     ImVec2 position = ImGui::GetWindowPos();
     ImGui::GetWindowDrawList()->AddText(ImVec2(position.x + (size.x - text_size.x) / 2.0f,
                                                position.y + (size.y - text_size.y) / 2.0f),
-                                        HINT_COLOR, text);
+                                        theme_colors().hint, text);
 }

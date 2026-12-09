@@ -187,6 +187,34 @@ end to end) and a soak mode.
       ink stamp and picked right away. `stamp_from_strokes`, `--test-signature`
 - [ ] Owner: sign on the pad, place the stamp, check it in Foxit
 
+## Themes (branch ui-clean, owner, 2026-12-09)
+
+- [x] Concepts for a cleaner UI (Daylight, Graphite, Washi) and fun ones (Sakura, Matsuri,
+      Treasure Map, Neon Tokyo); screenshots in docs/ui-concepts
+- [x] Owner kept Graphite (default), Daylight, Washi and Matsuri, plus Classic (the old look)
+- [x] Theme in Settings, previewed live, Cancel goes back; saved as `theme = <key>` in
+      hanko.ini; `--theme key` for one run, `--test-settings` to screenshot the dialog
+- [x] Owner feedback: Matsuri stamps title just "Stamps"; 3 px above the menus; Matsuri tabs
+      lighter so they stand out; "Edit existing" checkbox (with a tooltip) instead of the
+      lock button; Edit > Properties greyed out with nothing selected
+- [x] No letter keys for the tools; 1-9 for stamps and Ctrl+O / Ctrl+S stay (owner)
+- [x] Toolbar buttons centred in the row (6 px above and below; it was 6 and 18), a divider
+      after the tools (before colour and sizes)
+- [x] Stamps panel folds to a strip (chevron in its header; the strip shows the stamp icon
+      and "Stamps" written downward, and unfolds on a click anywhere), remembered as
+      `stamps_panel = open|collapsed` in hanko.ini; `--test-collapse` for screenshots
+- [x] Right click on a tab: Close, Close Others, Close All. Several tabs close one at a time,
+      so each unsaved one is asked about; Cancel stops the rest. The command line opens every
+      file given; `--test-close-others`, `--test-close-all`
+- [x] A ⌄ button at the right end of the tab row lists every open file (ImGui's own list
+      button only goes on the left; the tab row is narrowed for it through WorkRect);
+      `--test-tab-list`
+- [x] Pan cursor: our own open hand, a fist while dragging (Font Awesome hand and
+      hand-back-fist, white with a dark edge), instead of Windows' pointing finger;
+      `--test-hand x y grab`
+- [x] Merged into main; released as v0.11.0
+- [ ] Owner: try the themes on real files
+
 ## Notes
 
 Things learned while doing the tasks above.
@@ -424,3 +452,16 @@ Things learned while doing the tasks above.
   signature is about stamp size when placed. Points recorded every 0.5 pt like the Pen tool; a
   click alone is a one-point stroke, drawn and saved as a dot (round cap). The pad draws round
   dots at every point so it looks like the saved ink's round caps and joins.
+- Themes: src/gui/theme.* holds a palette per theme (designated initializers) mapped onto all
+  of ImGui's colours, plus what we draw ourselves (viewer background, page shadow, title-row
+  name, per-tool colours, the Matsuri shippo pattern). Concept themes use a flat toolbar with
+  dividers and move the stamps help into a tooltip. The style is swapped between frames.
+- Fonts: one ImGui font per ThemeFont, chosen with io.FontDefault. Segoe UI gets Yu Gothic
+  merged in for Japanese text. UD Digi Kyokasho's .ttc holds N, NP and NK faces; NP (face 1)
+  is the proportional one. Like most Japanese fonts it draws U+005C as yen and U+007E as
+  overline (JIS X 0201), so those two are excluded (GlyphExcludeRanges) and come from Segoe UI;
+  paths showed C:¥Users before.
+- Turned text (the folded stamps strip): AddText, then the new vertices turned a quarter about
+  the text's corner. ImGui drops glyphs outside the clip rectangle before that, and a
+  cpu_fine_clip_rect is only intersected with the current one, so the text is drawn inside its
+  own PushClipRect(..., false) that covers it both level and turned.

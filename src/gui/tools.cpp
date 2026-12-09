@@ -1,6 +1,7 @@
 #include "gui/tools.hpp"
 
 #include "gui/icons.hpp"
+#include "gui/theme.hpp"
 #include "log.hpp"
 
 #include "imgui.h"
@@ -27,6 +28,9 @@ constexpr const char* SETTINGS_TITLE = "Settings";
 constexpr const char* NAME_TITLE = "Save as stamp";
 constexpr const char* RENAME_TITLE = "Rename stamp";
 constexpr const char* DELETE_TITLE = "Delete stamp";
+constexpr const char* STAMPS_LABEL = "Stamps";
+constexpr const char* STAMPS_HELP =
+    "Keys 1-9 pick the first nine. Drag to reorder, right click to rename.";
 constexpr const char* SIGNATURE_TITLE = "New signature";
 constexpr const char* SIGNATURE_DEFAULT_NAME = "Signature";
 constexpr float SIGNATURE_WIDTH = 240.0f; // the pad, in points (about 3.3 x 1.1 inches)
@@ -43,21 +47,26 @@ struct ToolButton
     const char* label;
     const char* tooltip;
     Tool tool;
-    ImGuiKey key;
 };
 
 constexpr ToolButton TOOL_BUTTONS[] = {
-    { ICON_SELECT, "Select and move markups (V)", Tool::SELECT, ImGuiKey_V },
-    { ICON_HAND, "Hand: drag to pan (H)", Tool::HAND, ImGuiKey_H },
-    { ICON_TEXT, "Text: click on the page and type, Enter to finish (T)", Tool::TEXT, ImGuiKey_T },
-    { ICON_DATE, "Date: click to place today's date (D)", Tool::DATE, ImGuiKey_D },
-    { ICON_LINE, "Line: drag for a straight line (L)", Tool::LINE, ImGuiKey_L },
-    { ICON_PEN, "Pen: drag to draw freehand (P)", Tool::PEN, ImGuiKey_P },
-    { ICON_SNAPSHOT, "Snapshot: drag a box to copy that part of the page as a new stamp (S)",
-      Tool::SNAPSHOT, ImGuiKey_S },
+    { ICON_SELECT, "Select and move markups", Tool::SELECT },
+    { ICON_HAND, "Hand: drag to pan", Tool::HAND },
+    { ICON_TEXT, "Text: click on the page and type, Enter to finish", Tool::TEXT },
+    { ICON_DATE, "Date: click to place today's date", Tool::DATE },
+    { ICON_LINE, "Line: drag for a straight line", Tool::LINE },
+    { ICON_PEN, "Pen: drag to draw freehand", Tool::PEN },
+    { ICON_SNAPSHOT, "Snapshot: drag a box to copy that part of the page as a new stamp",
+      Tool::SNAPSHOT },
 };
 
+constexpr int TOOL_BUTTON_COUNT = (int)(sizeof(TOOL_BUTTONS) / sizeof(TOOL_BUTTONS[0]));
+static_assert(TOOL_BUTTON_COUNT == THEME_TOOL_COLORS, "a theme colour for every tool");
+
 static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale);
+static void draw_collapsed_panel(Tools& tools);
+static void set_panel_collapsed(Tools& tools, bool collapsed);
+static bool panel_button(const char* icon, const char* tooltip);
 static void draw_signature_dialog(Tools& tools);
 static void draw_signature_pad(Tools& tools);
 static void copy_text(char* buffer, size_t size, const std::string& text);
@@ -108,26 +117,50 @@ void tools_select_stamp(Tools& tools, int index)
 
 void tools_draw_toolbar(Tools& tools)
 {
-    for (const ToolButton& button : TOOL_BUTTONS)
+    const ThemeColors& theme = theme_colors();
+    for (int i = 0; i < TOOL_BUTTON_COUNT; i++)
     {
+        const ToolButton& button = TOOL_BUTTONS[i];
         bool active = tools.tool == button.tool;
-        if (active)
+        int pushed = 0;
+        if (theme.colorful_tools)
+        {
+            // Each tool its own colour: the icon, or the whole button when it is active.
+            ImU32 color = theme.tool_colors[i];
+            if (active)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, color);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color);
+                ImGui::PushStyleColor(ImGuiCol_Text, theme.tool_active_text);
+                pushed = 3;
+            }
+            else
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, color);
+                pushed = 1;
+            }
+        }
+        else if (active)
         {
             ImGui::PushStyleColor(ImGuiCol_Button,
                                   ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            pushed = 1;
         }
         if (ImGui::Button(button.label))
         {
             tools_select(tools, button.tool);
         }
-        if (active)
-        {
-            ImGui::PopStyleColor();
-        }
+        ImGui::PopStyleColor(pushed);
         ImGui::SetItemTooltip("%s", button.tooltip);
-        ImGui::SameLine();
+        if (i + 1 < TOOL_BUTTON_COUNT)
+        {
+            ImGui::SameLine();
+        }
     }
+}
 
+void tools_draw_options(Tools& tools)
+{
     float color[3] = { (float)tools.color.r, (float)tools.color.g, (float)tools.color.b };
     if (ImGui::ColorEdit3("##color", color, ImGuiColorEditFlags_NoInputs))
     {
@@ -164,13 +197,6 @@ void tools_handle_keys(Tools& tools)
     {
         return;
     }
-    for (const ToolButton& button : TOOL_BUTTONS)
-    {
-        if (ImGui::IsKeyPressed(button.key, false))
-        {
-            tools_select(tools, button.tool);
-        }
-    }
     for (int i = 0; i < STAMP_KEYS; i++)
     {
         if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false) ||
@@ -198,11 +224,30 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
     {
         rebuild_previews(tools, device, scale);
     }
+    if (tools.settings.stamps_panel_collapsed)
+    {
+        draw_collapsed_panel(tools);
+        return;
+    }
 
+    ImGui::AlignTextToFramePadding(); // in line with the fold button
     ImGui::TextUnformatted(ICON_STAMP "  Stamps");
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("Keys 1-9 pick the first nine. Drag to reorder, right click to rename.");
-    ImGui::PopStyleColor();
+    if (theme_colors().flat_toolbar)
+    {
+        ImGui::SetItemTooltip("%s", STAMPS_HELP);
+    }
+    float button_size = ImGui::GetFrameHeight();
+    ImGui::SameLine(ImGui::GetContentRegionMax().x - button_size);
+    if (panel_button(ICON_COLLAPSE, "Hide the stamps panel"))
+    {
+        set_panel_collapsed(tools, true);
+    }
+    if (!theme_colors().flat_toolbar)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", STAMPS_HELP);
+        ImGui::PopStyleColor();
+    }
     if (ImGui::Button(ICON_SIGNATURE "  New signature..."))
     {
         tools_new_signature(tools);
@@ -308,6 +353,11 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
         tools.stamps_changed = true;
         tools_select(tools, Tool::SELECT);
     }
+}
+
+bool tools_stamps_panel_collapsed(const Tools& tools)
+{
+    return tools.settings.stamps_panel_collapsed;
 }
 
 void tools_new_signature(Tools& tools)
@@ -443,6 +493,8 @@ void tools_draw_dialogs(Tools& tools)
     {
         copy_text(tools.author, sizeof(tools.author), tools.settings.author);
         copy_text(tools.date_format, sizeof(tools.date_format), tools.settings.date_format);
+        tools.settings_theme = (int)theme_current();
+        tools.theme_before = tools.settings_theme;
         ImGui::OpenPopup(SETTINGS_TITLE);
         tools.show_settings = false;
     }
@@ -455,11 +507,25 @@ void tools_draw_dialogs(Tools& tools)
         Settings preview = tools.settings;
         preview.date_format = tools.date_format;
         ImGui::TextDisabled("Today: %s", settings_format_date(preview, time(nullptr)).c_str());
+        // Picking a theme shows it right away; Cancel goes back.
+        if (ImGui::BeginCombo("Theme", theme_name((Theme)tools.settings_theme)))
+        {
+            for (int i = 0; i < THEME_COUNT; i++)
+            {
+                if (ImGui::Selectable(theme_name((Theme)i), i == tools.settings_theme))
+                {
+                    tools.settings_theme = i;
+                    tools.theme_request = i;
+                }
+            }
+            ImGui::EndCombo();
+        }
         ImGui::TextDisabled("Saved in %s", settings_path().c_str());
         if (ImGui::Button("Save"))
         {
             tools.settings.author = tools.author;
             tools.settings.date_format = tools.date_format;
+            tools.settings.theme = theme_key((Theme)tools.settings_theme);
             settings_save(settings_path(), tools.settings);
             tools.previews_scale = 0.0; // dates in previews
             ImGui::CloseCurrentPopup();
@@ -467,6 +533,7 @@ void tools_draw_dialogs(Tools& tools)
         ImGui::SameLine();
         if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
+            tools.theme_request = tools.theme_before;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -488,6 +555,71 @@ static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale)
         texture_create(device, bitmap, tools.previews[i]);
     }
     tools.previews_scale = scale;
+}
+
+// The folded panel: the stamp icon and "Stamps" written top to bottom, like a tab on its
+// side. The whole strip unfolds it.
+static void draw_collapsed_panel(Tools& tools)
+{
+    ImVec2 corner = ImGui::GetCursorScreenPos();
+    ImVec2 size = ImGui::GetContentRegionAvail();
+    if (ImGui::InvisibleButton("unfold", size))
+    {
+        set_panel_collapsed(tools, false);
+    }
+    ImGui::SetItemTooltip("Show the stamps panel");
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (ImGui::IsItemHovered())
+    {
+        draw->AddRectFilled(corner, ImVec2(corner.x + size.x, corner.y + size.y),
+                            ImGui::GetColorU32(ImGuiCol_ButtonHovered),
+                            ImGui::GetStyle().FrameRounding);
+    }
+    ImU32 color = ImGui::GetColorU32(ImGuiCol_Text);
+    float middle = corner.x + size.x / 2.0f;
+    float top = corner.y + ImGui::GetStyle().FramePadding.y;
+    ImVec2 icon = ImGui::CalcTextSize(ICON_STAMP);
+    draw->AddText(ImVec2(middle - icon.x / 2.0f, top), color, ICON_STAMP);
+    top += icon.y + ImGui::GetStyle().ItemSpacing.y;
+
+    // Drawn level, then its vertices turned a quarter clockwise about the text's top-left
+    // corner, so it reads downward; shifted so the line's middle is on the strip's middle.
+    ImVec2 text = ImGui::CalcTextSize(STAMPS_LABEL);
+    ImVec2 origin(middle + text.y / 2.0f, top);
+    int first = draw->VtxBuffer.Size;
+    // Its own clip rectangle, covering it both level and turned: level, the text runs past the
+    // strip's right edge, and Dear ImGui would drop those letters before they are turned.
+    float reach = std::fmax(text.x, text.y);
+    draw->PushClipRect(ImVec2(origin.x - text.y, origin.y),
+                       ImVec2(origin.x + reach, origin.y + reach), false);
+    draw->AddText(origin, color, STAMPS_LABEL);
+    draw->PopClipRect();
+    for (int i = first; i < draw->VtxBuffer.Size; i++)
+    {
+        ImVec2& p = draw->VtxBuffer[i].pos;
+        float dx = p.x - origin.x;
+        float dy = p.y - origin.y;
+        p = ImVec2(origin.x - dy, origin.y + dx);
+    }
+}
+
+// Folds or unfolds the stamps panel and saves that in the settings at once.
+static void set_panel_collapsed(Tools& tools, bool collapsed)
+{
+    tools.settings.stamps_panel_collapsed = collapsed;
+    settings_save(settings_path(), tools.settings);
+}
+
+// A square icon button without a background until hovered, for the panel's header.
+static bool panel_button(const char* icon, const char* tooltip)
+{
+    float size = ImGui::GetFrameHeight();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    bool clicked = ImGui::Button(icon, ImVec2(size, size));
+    ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("%s", tooltip);
+    return clicked;
 }
 
 // The "New signature" dialog: the pad, a name, and Save as a stamp.

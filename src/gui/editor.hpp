@@ -165,14 +165,14 @@ void editor_delete_selected(DocumentTab& tab);
 // if the selection has no such handle.
 bool editor_resize_selection(DocumentTab& tab, Tools& tools, Handle handle, double dx, double dy);
 
+// The number of selected markups (not counting deleted ones).
+int editor_selected_count(const DocumentTab& tab);
+
 // True if the markup may be moved or deleted.
 bool editor_markup_editable(const DocumentTab& tab, const EditorMarkup& markup);
 
 // The document's file name, without its folder.
 std::string editor_file_name(const DocumentTab& tab);
-
-// The file name, with " *" when there are unsaved changes.
-std::string editor_title(const DocumentTab& tab);
 
 // The same, with a long file name shortened in the middle: the tab label, so more tabs fit.
 std::string editor_short_title(const DocumentTab& tab);

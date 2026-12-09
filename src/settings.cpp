@@ -9,6 +9,8 @@
 
 constexpr const char* SETTINGS_FILE_NAME = "hanko.ini";
 constexpr const char* SECTION = "settings";
+constexpr const char* PANEL_OPEN = "open";
+constexpr const char* PANEL_COLLAPSED = "collapsed";
 
 static std::string default_author();
 
@@ -23,11 +25,14 @@ void settings_load(const std::string& path, Settings& settings)
     settings.author = default_author();
 
     IniFile file;
-    if (!ini_load(path, file))
+    if (ini_load(path, file))
     {
-        return;
+        settings_from_ini(file, settings);
     }
+}
 
+void settings_from_ini(const IniFile& file, Settings& settings)
+{
     int section = -1;
     for (size_t i = 0; i < file.sections.size(); i++)
     {
@@ -39,14 +44,26 @@ void settings_load(const std::string& path, Settings& settings)
     }
     settings.author = ini_get(file, section, "author", settings.author);
     settings.date_format = ini_get(file, section, "date_format", settings.date_format);
+    settings.theme = ini_get(file, section, "theme", settings.theme);
+    std::string panel = ini_get(file, section, "stamps_panel",
+                                settings.stamps_panel_collapsed ? PANEL_COLLAPSED : PANEL_OPEN);
+    settings.stamps_panel_collapsed = panel == PANEL_COLLAPSED;
+}
+
+void settings_to_ini(const Settings& settings, IniFile& file)
+{
+    int section = ini_add_section(file, SECTION);
+    ini_add(file, section, "author", settings.author);
+    ini_add(file, section, "date_format", settings.date_format);
+    ini_add(file, section, "theme", settings.theme);
+    ini_add(file, section, "stamps_panel",
+            settings.stamps_panel_collapsed ? PANEL_COLLAPSED : PANEL_OPEN);
 }
 
 bool settings_save(const std::string& path, const Settings& settings)
 {
     IniFile file;
-    int section = ini_add_section(file, SECTION);
-    ini_add(file, section, "author", settings.author);
-    ini_add(file, section, "date_format", settings.date_format);
+    settings_to_ini(settings, file);
     return ini_save(path, file);
 }
 

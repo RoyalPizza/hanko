@@ -5,9 +5,9 @@
 
 #define APP_NAME_TEXT "Hanko"
 #define VERSION_MAJOR 0
-#define VERSION_MINOR 10
+#define VERSION_MINOR 11
 #define VERSION_PATCH 0
-#define VERSION_TEXT "0.10.0"
+#define VERSION_TEXT "0.11.0"
 
 // Resource ids (app.rc, gui.rc).
 #define RESOURCE_APP_ICON 1
