@@ -76,6 +76,7 @@ constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 10;
 constexpr const char* LOG_FILE_NAME = "hanko.log";
 constexpr int SCREENSHOT_FRAMES = 5;    // frames drawn before a --screenshot is taken
+constexpr int TEST_DRAG_FRAMES = 10;    // --test-drag: frames to move from start to end
 constexpr int TEST_PRESS_FRAME = 2;     // --test-hand: the button goes down on this frame
 constexpr int SOAK_ZOOM_FRAMES = 7;     // --test-soak: a new zoom every so many frames
 constexpr int SOAK_STAMP_FRAMES = 20;   // a stamp placed, then deleted half way
@@ -150,6 +151,9 @@ struct Gui
     float test_mouse_x = 0.0f;
     float test_mouse_y = 0.0f;
     bool test_mouse_down = false;
+    bool test_drag = false; // --test-drag: then move to (test_drag_x, test_drag_y), held
+    float test_drag_x = 0.0f;
+    float test_drag_y = 0.0f;
     bool test_escape = false;  // --test-escape: Escape is pressed on TEST_PRESS_FRAME
     bool quit_request = false; // ask about unsaved changes before quitting
     bool quit_confirmed = false;
@@ -366,7 +370,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 
         soak_step();
         run_frame();
-        gui.idle_frames = any_busy() ? 0 : gui.idle_frames + 1;
+        gui.idle_frames = any_busy() || gui.tools.drag_scrolling ? 0 : gui.idle_frames + 1;
     }
 
     for (DocumentTab& tab : gui.tabs)
@@ -730,7 +734,15 @@ static void run_frame()
     if (gui.test_mouse)
     {
         ImGuiIO& io = ImGui::GetIO();
-        io.AddMousePosEvent(gui.test_mouse_x, gui.test_mouse_y);
+        // --test-drag: from the start point to the end over TEST_DRAG_FRAMES after the press.
+        float t = 0.0f;
+        if (gui.test_drag)
+        {
+            t = (float)(gui.frames_drawn - TEST_PRESS_FRAME) / (float)TEST_DRAG_FRAMES;
+            t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        }
+        io.AddMousePosEvent(gui.test_mouse_x + (gui.test_drag_x - gui.test_mouse_x) * t,
+                            gui.test_mouse_y + (gui.test_drag_y - gui.test_mouse_y) * t);
         // Pressed once the pages are laid out, as a person's click would be.
         io.AddMouseButtonEvent(ImGuiMouseButton_Left,
                                gui.test_mouse_down && gui.frames_drawn >= TEST_PRESS_FRAME);
@@ -1861,7 +1873,7 @@ static bool save_file_dialog(std::string& path)
 // [--theme name] [--test-settings] [--test-collapse] [--test-close-others] [--test-close-all]
 // [--test-tab-list] [--test-hand x y grab] [--test-date-ghost x y] [--test-colors]
 // [--test-typing x y text] [--test-stamp-dialog name]
-// [--test-escape] [--test-frames n] [--test-add-page n]
+// [--test-escape] [--test-frames n] [--test-add-page n] [--test-drag x0 y0 x1 y1]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
 static void read_command_line()
@@ -2022,6 +2034,25 @@ static void read_command_line()
             utf8_from_wide(arguments[i + 1], number);
             insert_after.push_back(atoi(number.c_str()));
             i++;
+            continue;
+        }
+        if (argument == "--test-drag" && values_follow(arguments, count, i, 4))
+        {
+            float values[4] = {};
+            for (int k = 0; k < 4; k++)
+            {
+                std::string value;
+                utf8_from_wide(arguments[i + 1 + k], value);
+                values[k] = (float)atof(value.c_str());
+            }
+            gui.test_mouse = true;
+            gui.test_mouse_down = true;
+            gui.test_mouse_x = values[0];
+            gui.test_mouse_y = values[1];
+            gui.test_drag = true;
+            gui.test_drag_x = values[2];
+            gui.test_drag_y = values[3];
+            i += 4;
             continue;
         }
         if (argument == "--test-escape")

@@ -43,6 +43,8 @@ constexpr double MAX_TEXT_SIZE = 96.0;
 constexpr double MIN_LINE_WIDTH = 0.25;
 constexpr double MAX_LINE_WIDTH = 12.0;
 constexpr const char* STAMP_DRAG = "stamp";
+constexpr float DRAG_SCROLL_ZONE = 48.0f;   // pixels at the panel's top and bottom, at 100%
+constexpr float DRAG_SCROLL_SPEED = 900.0f; // pixels a second at the very edge, at 100%
 constexpr const char* SETTINGS_TITLE = "Settings";
 constexpr const char* NAME_TITLE = "Save as stamp";
 constexpr const char* RENAME_TITLE = "Rename stamp";
@@ -84,6 +86,7 @@ static_assert(TOOL_BUTTON_COUNT == THEME_TOOL_COLORS, "a theme colour for every 
 
 static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale);
 static void update_date_preview(Tools& tools, ID3D11Device* device, double scale);
+static void scroll_while_dragging(Tools& tools);
 static void draw_collapsed_panel(Tools& tools);
 static void set_panel_collapsed(Tools& tools, bool collapsed);
 static bool panel_button(const char* icon, const char* tooltip);
@@ -396,6 +399,8 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
         ImGui::PopID();
     }
 
+    scroll_while_dragging(tools);
+
     // Changes after the loop, so the list isn't edited while it is drawn.
     if (move_from >= 0 && move_to >= 0 && move_from != move_to &&
         move_from < (int)tools.stamps.size())
@@ -609,6 +614,48 @@ static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale)
         texture_create(device, bitmap, tools.previews[i]);
     }
     tools.previews_scale = scale;
+}
+
+// While a stamp is dragged to reorder, holding it near the top or bottom of the panel (or past
+// it) scrolls the list that way, faster closer to the edge, so far-off places can be reached.
+static void scroll_while_dragging(Tools& tools)
+{
+    tools.drag_scrolling = false;
+    const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+    if (payload == nullptr || !payload->IsDataType(STAMP_DRAG))
+    {
+        return;
+    }
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    ImVec2 corner = ImGui::GetWindowPos();
+    ImVec2 size = ImGui::GetWindowSize();
+    if (mouse.x < corner.x || mouse.x > corner.x + size.x)
+    {
+        return;
+    }
+    float zone = DRAG_SCROLL_ZONE * ImGui::GetStyle().FontScaleDpi;
+    float top_depth = corner.y + zone - mouse.y;               // > 0 inside the top zone
+    float bottom_depth = mouse.y - (corner.y + size.y - zone); // > 0 inside the bottom zone
+    float direction = 0.0f;
+    float depth = 0.0f;
+    if (top_depth > 0.0f && ImGui::GetScrollY() > 0.0f)
+    {
+        direction = -1.0f;
+        depth = top_depth;
+    }
+    else if (bottom_depth > 0.0f && ImGui::GetScrollY() < ImGui::GetScrollMaxY())
+    {
+        direction = 1.0f;
+        depth = bottom_depth;
+    }
+    if (direction == 0.0f)
+    {
+        return;
+    }
+    float closeness = depth / zone > 1.0f ? 1.0f : depth / zone;
+    float speed = DRAG_SCROLL_SPEED * ImGui::GetStyle().FontScaleDpi * closeness;
+    ImGui::SetScrollY(ImGui::GetScrollY() + direction * speed * ImGui::GetIO().DeltaTime);
+    tools.drag_scrolling = true; // keep drawing frames while the mouse holds still
 }
 
 // The folded panel: the stamp icon and "Stamps" written top to bottom, like a tab on its

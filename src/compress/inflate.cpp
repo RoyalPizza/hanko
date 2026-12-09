@@ -40,7 +40,7 @@ constexpr std::array<uint8_t, CODE_LENGTH_CODES> CODE_LENGTH_ORDER = {
 };
 
 // Bits are read least significant first, RFC 1951 §3.1.1.
-struct BitReader
+struct InflateBitReader
 {
     const uint8_t* data = nullptr;
     size_t len = 0;
@@ -57,14 +57,14 @@ struct Huffman
     std::array<uint16_t, LITERAL_CODES> symbols = {};
 };
 
-static uint32_t read_bits(BitReader& reader, int count);
+static uint32_t read_bits(InflateBitReader& reader, int count);
 static bool huffman_build(Huffman& huffman, const uint8_t* lengths, int count);
-static bool huffman_decode(BitReader& reader, const Huffman& huffman, int& symbol);
-static bool inflate_stored(BitReader& reader, std::vector<uint8_t>& out);
-static bool inflate_fixed(BitReader& reader, std::vector<uint8_t>& out);
-static bool inflate_dynamic(BitReader& reader, std::vector<uint8_t>& out);
-static bool inflate_codes(BitReader& reader, const Huffman& literals, const Huffman& distances,
-                          std::vector<uint8_t>& out);
+static bool huffman_decode(InflateBitReader& reader, const Huffman& huffman, int& symbol);
+static bool inflate_stored(InflateBitReader& reader, std::vector<uint8_t>& out);
+static bool inflate_fixed(InflateBitReader& reader, std::vector<uint8_t>& out);
+static bool inflate_dynamic(InflateBitReader& reader, std::vector<uint8_t>& out);
+static bool inflate_codes(InflateBitReader& reader, const Huffman& literals,
+                          const Huffman& distances, std::vector<uint8_t>& out);
 
 bool inflate_zlib(const uint8_t* data, size_t len, std::vector<uint8_t>& out)
 {
@@ -101,7 +101,7 @@ bool inflate_zlib(const uint8_t* data, size_t len, std::vector<uint8_t>& out)
 
 bool inflate_raw(const uint8_t* data, size_t len, std::vector<uint8_t>& out, size_t& used)
 {
-    BitReader reader;
+    InflateBitReader reader;
     reader.data = data;
     reader.len = len;
 
@@ -139,7 +139,7 @@ bool inflate_raw(const uint8_t* data, size_t len, std::vector<uint8_t>& out, siz
     return ok && !reader.overrun;
 }
 
-static uint32_t read_bits(BitReader& reader, int count)
+static uint32_t read_bits(InflateBitReader& reader, int count)
 {
     while (reader.bit_count < count)
     {
@@ -199,7 +199,7 @@ static bool huffman_build(Huffman& huffman, const uint8_t* lengths, int count)
 
 // Reads one bit at a time, growing the code, until it falls inside the range of codes of the
 // current length.
-static bool huffman_decode(BitReader& reader, const Huffman& huffman, int& symbol)
+static bool huffman_decode(InflateBitReader& reader, const Huffman& huffman, int& symbol)
 {
     int code = 0;
     int first = 0;
@@ -228,7 +228,7 @@ static bool huffman_decode(BitReader& reader, const Huffman& huffman, int& symbo
 }
 
 // RFC 1951 §3.2.4: byte-aligned LEN, NLEN, then LEN raw bytes.
-static bool inflate_stored(BitReader& reader, std::vector<uint8_t>& out)
+static bool inflate_stored(InflateBitReader& reader, std::vector<uint8_t>& out)
 {
     reader.bits = 0;
     reader.bit_count = 0;
@@ -267,7 +267,7 @@ static bool inflate_stored(BitReader& reader, std::vector<uint8_t>& out)
 }
 
 // RFC 1951 §3.2.6: fixed code lengths.
-static bool inflate_fixed(BitReader& reader, std::vector<uint8_t>& out)
+static bool inflate_fixed(InflateBitReader& reader, std::vector<uint8_t>& out)
 {
     std::array<uint8_t, LITERAL_CODES> literal_lengths = {};
     for (int symbol = 0; symbol < LITERAL_CODES; symbol++)
@@ -301,7 +301,7 @@ static bool inflate_fixed(BitReader& reader, std::vector<uint8_t>& out)
 }
 
 // RFC 1951 §3.2.7: code lengths are themselves Huffman coded.
-static bool inflate_dynamic(BitReader& reader, std::vector<uint8_t>& out)
+static bool inflate_dynamic(InflateBitReader& reader, std::vector<uint8_t>& out)
 {
     int literal_count = (int)read_bits(reader, 5) + 257;
     int distance_count = (int)read_bits(reader, 5) + 1;
@@ -390,8 +390,8 @@ static bool inflate_dynamic(BitReader& reader, std::vector<uint8_t>& out)
 }
 
 // RFC 1951 §3.2.5: literals, end of block, and length/distance pairs copying earlier output.
-static bool inflate_codes(BitReader& reader, const Huffman& literals, const Huffman& distances,
-                          std::vector<uint8_t>& out)
+static bool inflate_codes(InflateBitReader& reader, const Huffman& literals,
+                          const Huffman& distances, std::vector<uint8_t>& out)
 {
     while (true)
     {

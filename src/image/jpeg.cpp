@@ -78,7 +78,9 @@ struct ScanBand
     int low = 0;
 };
 
-struct BitReader
+// Named for this file: two structs with one name in different files are one type to the
+// linker, and it kept the other file's constructor (an overflow ASan found).
+struct JpegBitReader
 {
     const uint8_t* data = nullptr;
     size_t len = 0;
@@ -115,26 +117,26 @@ static bool read_huffman(Decoder& decoder, const uint8_t* data, size_t len);
 static bool read_frame(Decoder& decoder, const uint8_t* data, size_t len);
 static bool read_scan(Decoder& decoder, const uint8_t* header, size_t header_len,
                       const uint8_t* file, size_t file_len, size_t& position);
-static void fill_bits(BitReader& reader);
-static int peek_bits(BitReader& reader, int count);
-static void skip_bits(BitReader& reader, int count);
-static int read_bit(BitReader& reader);
-static int read_bits(BitReader& reader, int count);
-static int decode_huffman(BitReader& reader, const HuffmanTable& table);
+static void fill_bits(JpegBitReader& reader);
+static int peek_bits(JpegBitReader& reader, int count);
+static void skip_bits(JpegBitReader& reader, int count);
+static int read_bit(JpegBitReader& reader);
+static int read_bits(JpegBitReader& reader, int count);
+static int decode_huffman(JpegBitReader& reader, const HuffmanTable& table);
 static int extend(int value, int size);
-static bool decode_block(Decoder& decoder, BitReader& reader, Component& component, int block_x,
-                         int block_y, const ScanBand& band);
-static bool decode_sequential(Decoder& decoder, BitReader& reader, Component& component,
+static bool decode_block(Decoder& decoder, JpegBitReader& reader, Component& component,
+                         int block_x, int block_y, const ScanBand& band);
+static bool decode_sequential(Decoder& decoder, JpegBitReader& reader, Component& component,
                               int16_t* block);
-static bool decode_dc_first(BitReader& reader, const Decoder& decoder, Component& component,
+static bool decode_dc_first(JpegBitReader& reader, const Decoder& decoder, Component& component,
                             int16_t* block, int low);
-static bool decode_ac_first(Decoder& decoder, BitReader& reader, const Component& component,
+static bool decode_ac_first(Decoder& decoder, JpegBitReader& reader, const Component& component,
                             int16_t* block, const ScanBand& band);
-static bool decode_ac_refine(Decoder& decoder, BitReader& reader, const Component& component,
+static bool decode_ac_refine(Decoder& decoder, JpegBitReader& reader, const Component& component,
                              int16_t* block, const ScanBand& band);
 static void reconstruct(Decoder& decoder);
 static void inverse_dct(const Decoder& decoder, const int* coefficients, uint8_t* out, int stride);
-static void restart(BitReader& reader, Decoder& decoder);
+static void restart(JpegBitReader& reader, Decoder& decoder);
 static void output(const Decoder& decoder, JpegImage& image);
 static uint8_t sample_component(const Decoder& decoder, const Component& component, int x, int y);
 static uint8_t clamp_byte(double value);
@@ -490,7 +492,7 @@ static bool read_scan(Decoder& decoder, const uint8_t* header, size_t header_len
         }
     }
 
-    BitReader reader;
+    JpegBitReader reader;
     reader.data = file;
     reader.len = file_len;
     reader.position = position;
@@ -567,7 +569,7 @@ static bool read_scan(Decoder& decoder, const uint8_t* header, size_t header_len
 
 // Tops the buffer up to at least 25 bits, a byte at a time. A stuffed 0xFF 0x00 is one 0xFF
 // byte (T.81 F.1.2.3); at a marker the data of the segment has ended and zeros are read.
-static void fill_bits(BitReader& reader)
+static void fill_bits(JpegBitReader& reader)
 {
     while (reader.count <= 24)
     {
@@ -599,7 +601,7 @@ static void fill_bits(BitReader& reader)
 }
 
 // The next count bits (1-16) without using them.
-static int peek_bits(BitReader& reader, int count)
+static int peek_bits(JpegBitReader& reader, int count)
 {
     if (reader.count < count)
     {
@@ -608,18 +610,18 @@ static int peek_bits(BitReader& reader, int count)
     return (int)(reader.buffer >> (32 - count));
 }
 
-static void skip_bits(BitReader& reader, int count)
+static void skip_bits(JpegBitReader& reader, int count)
 {
     reader.buffer <<= count;
     reader.count -= count;
 }
 
-static int read_bit(BitReader& reader)
+static int read_bit(JpegBitReader& reader)
 {
     return read_bits(reader, 1);
 }
 
-static int read_bits(BitReader& reader, int count)
+static int read_bits(JpegBitReader& reader, int count)
 {
     if (count == 0)
     {
@@ -632,7 +634,7 @@ static int read_bits(BitReader& reader, int count)
 
 // T.81 F.2.2.3: codes up to HUFFMAN_FAST_BITS long come straight from the table's lookup;
 // longer ones are matched length by length against the code ranges.
-static int decode_huffman(BitReader& reader, const HuffmanTable& table)
+static int decode_huffman(JpegBitReader& reader, const HuffmanTable& table)
 {
     int bits = peek_bits(reader, 16);
     uint16_t fast = table.fast[(size_t)(bits >> (16 - HUFFMAN_FAST_BITS))];
@@ -667,8 +669,8 @@ static int extend(int value, int size)
 
 // One block's part of a scan, into its quantized coefficients: everything at once for a
 // sequential file, or one of the four kinds of progressive scan (T.81 G.1.2).
-static bool decode_block(Decoder& decoder, BitReader& reader, Component& component, int block_x,
-                         int block_y, const ScanBand& band)
+static bool decode_block(Decoder& decoder, JpegBitReader& reader, Component& component,
+                         int block_x, int block_y, const ScanBand& band)
 {
     if (block_x >= component.blocks_across || block_y >= component.blocks_down)
     {
@@ -700,7 +702,7 @@ static bool decode_block(Decoder& decoder, BitReader& reader, Component& compone
 }
 
 // T.81 F.2.2: DC difference, then AC run/size pairs.
-static bool decode_sequential(Decoder& decoder, BitReader& reader, Component& component,
+static bool decode_sequential(Decoder& decoder, JpegBitReader& reader, Component& component,
                               int16_t* block)
 {
     if (!decode_dc_first(reader, decoder, component, block, 0))
@@ -740,7 +742,7 @@ static bool decode_sequential(Decoder& decoder, BitReader& reader, Component& co
 
 // T.81 F.2.2.1 and G.1.2.1: the DC difference from the previous block of the component,
 // shifted up by the scan's low bit.
-static bool decode_dc_first(BitReader& reader, const Decoder& decoder, Component& component,
+static bool decode_dc_first(JpegBitReader& reader, const Decoder& decoder, Component& component,
                             int16_t* block, int low)
 {
     int size = decode_huffman(reader, decoder.dc_tables[(size_t)component.dc_table]);
@@ -755,7 +757,7 @@ static bool decode_dc_first(BitReader& reader, const Decoder& decoder, Component
 
 // T.81 G.1.2.2: the first pass over a band of AC coefficients. A run of empty blocks
 // (EOBRUN) may cover this block and the next ones.
-static bool decode_ac_first(Decoder& decoder, BitReader& reader, const Component& component,
+static bool decode_ac_first(Decoder& decoder, JpegBitReader& reader, const Component& component,
                             int16_t* block, const ScanBand& band)
 {
     if (decoder.eob_run > 0)
@@ -800,7 +802,7 @@ static bool decode_ac_first(Decoder& decoder, BitReader& reader, const Component
 
 // T.81 G.1.2.3: a refinement pass: one more bit for coefficients already non-zero, and new
 // coefficients of magnitude 1 placed among the zero ones.
-static bool decode_ac_refine(Decoder& decoder, BitReader& reader, const Component& component,
+static bool decode_ac_refine(Decoder& decoder, JpegBitReader& reader, const Component& component,
                              int16_t* block, const ScanBand& band)
 {
     int positive = 1 << band.low;
@@ -972,7 +974,7 @@ static void inverse_dct(const Decoder& decoder, const int* coefficients, uint8_t
 
 // T.81 F.2.2.5 and E.2.4: at a restart marker the bit buffer is dropped, the marker skipped
 // and the DC predictions reset.
-static void restart(BitReader& reader, Decoder& decoder)
+static void restart(JpegBitReader& reader, Decoder& decoder)
 {
     reader.count = 0;
     reader.buffer = 0;

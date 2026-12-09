@@ -17,7 +17,7 @@ Last updated: 2026-12-09.
   follows the mouse; Save as stamp from the context menu; Tools > Settings (author, date format).
   Settings and stamps in %APPDATA%\Hanko\hanko.ini / stamps.ini.
 - M6 (Windows integration): red seal icon with a rubber stamp (assets/hanko.ico) on both exes,
-  the window and the taskbar; version info (src/version.hpp, now 0.12.0); manifest (asInvoker, Win10/11, PerMonitorV2,
+  the window and the taskbar; version info (src/version.hpp, now 0.13.0); manifest (asInvoker, Win10/11, PerMonitorV2,
   long paths, common controls); the icon font is embedded in the viewer; Help > About.
 - M7 (resize and cursors): handles on the selection (corners uniform, edges stretch, no edge
   handles with text; a new line alone gets end handles); new text scales its font size, ink and
@@ -43,7 +43,8 @@ Last updated: 2026-12-09.
   milestones or when the owner wants a build: bump src/version.hpp, release build, tag and
   `gh release create vX.Y.Z bin\hanko.exe bin\hanko-cli.exe`. v0.8.0 = M8, v0.9.0 = M9,
   v0.10.0 = stress round, v0.11.0 = signature pad, themes, UI polish,
-  v0.12.0 = typing as it looks, date preview, basic colours, replace stamps, save-stamp.
+  v0.12.0 = typing as it looks, date preview, basic colours, replace stamps, save-stamp,
+  v0.13.0 = single instance, Add Blank Page, stamp-drag auto-scroll, BitReader ODR fix.
 - Signature pad (2026-12-09, in v0.11.0): "New signature..." in the stamps panel and
   Tools menu opens a pad; the drawing is saved as an ink stamp. Owner to try it.
 - Themes and UI polish (branch `ui-clean`, merged into main, v0.11.0, 2026-12-09):
@@ -68,7 +69,14 @@ Last updated: 2026-12-09.
   file description "Hanko" and taskbar app id "RoyalPizza.Hanko"; company "RoyalPizza".
 - Since v0.12.0: single instance (Open with / double-click add tabs to the running Hanko),
   several dropped files open together; Add Blank Page (src/pdf/pdf_pages.*, CLI
-  `add-page`). Next: the stress round the owner asked for, then a release.
+  `add-page`). Committed a248fdc.
+- Stress round 2 (2026-12-09, owner: "spend the next few hours stress testing"; owner thinks
+  Hanko is nearly ready for real use): three agents on a test bed in the session scratchpad
+  (exes copied from a248fdc, their own APPDATA): viewer/app soak and edge cases, PDF
+  correctness on a public corpus (add-page, stamps, pypdf + page-tree checks), ASan fuzzing of
+  pdf_pages / /DS / INI in a worktree. Stopped early by the owner (2026-12-09); the only
+  finding was the ODR BitReader overflow (fixed). All released as v0.13.0. Next: rerun the
+  corpus and soak testing that was cut short, before calling Hanko ready for real use.
   Later maybe: register for "Open with" PDFs (per-user registry, Settings button); owner
   deferred it.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).

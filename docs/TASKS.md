@@ -248,6 +248,12 @@ end to end) and a soak mode.
       /Count raised up the tree (src/pdf/pdf_pages.*). CLI `add-page`; tests cover a
       nested tree, inherited /Rotate, a markup on the new page and the original bytes;
       `--test-add-page n`. Snapshots refuse an unsaved blank page.
+- [x] Dragging a stamp to reorder scrolls the panel near its top or bottom edge (faster closer
+      to the edge; frames keep coming while it scrolls); `--test-drag x0 y0 x1 y1`
+- [x] Fixed: jpeg.cpp and inflate.cpp both had a `struct BitReader`; the linker kept one
+      implicit constructor for both, so the JPEG decoder ran inflate's and overflowed its stack
+      variable (found by the ASan build; debug builds could corrupt the stack). Renamed to
+      JpegBitReader / InflateBitReader; no other struct or enum name repeats across src/.
 - [ ] Owner: try the themes on real files
 
 ## Notes
@@ -505,3 +511,6 @@ Things learned while doing the tasks above.
   sample and by hand. Sample details stay out of this public repo.
 - pypdf prints "Xref table not zero-indexed" for every file we update: our update's xref
   section starts at the first changed object, which §7.5.4 allows; strict mode opens them.
+- Type names must be unique across all of src/, not only file names: two structs with the
+  same name in different .cpp files are one type to the linker (ODR), and their implicit
+  constructors get merged.

@@ -73,8 +73,9 @@ struct Tools
     std::vector<std::vector<Point>> signature_strokes;
     char signature_name[MAX_STAMP_NAME] = {};
 
-    int rename_index = -1; // stamp being renamed from the panel
-    int delete_index = -1; // stamp waiting for "Delete?" to be answered
+    bool drag_scrolling = false; // the panel is scrolling under a dragged stamp: keep drawing
+    int rename_index = -1;       // stamp being renamed from the panel
+    int delete_index = -1;       // stamp waiting for "Delete?" to be answered
     char rename_buffer[MAX_STAMP_NAME] = {};
 
     // The Properties window: one for the app, showing the active tab's selection.
