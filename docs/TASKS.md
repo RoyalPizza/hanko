@@ -387,3 +387,10 @@ Things learned while doing the tasks above.
   to 9 bits come from a lookup table and DC-only blocks skip the IDCT. A 1.3 MP progressive
   JPEG decodes and draws in ~145 ms; the heaviest corpus page (7 large images with soft masks,
   76 page-size fills) takes ~1.4 s at 72 dpi, once (images stay in the render cache).
+- Memory: fills and clip masks are computed in bands of 256 rows, so the coverage buffers
+  (8 bytes a pixel) stay a few MB instead of ~130 MB for a page-size shape at 800%. Output is
+  bit-identical. Lowering the whole-page texture limit from 4096 to 2048 px saved only ~20 MB
+  at 400% and made panning re-render, so it stays at 4096. Memory at rest: 82 MB at 100%,
+  183 MB at 800% (page texture, markup textures, D3D).
+- Measuring: frame rates during the soak drop ~10x while the fuzz agent's six workers use the
+  CPU; time things when nothing else runs.

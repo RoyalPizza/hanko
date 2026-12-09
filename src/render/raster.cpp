@@ -4,6 +4,7 @@
 #include <cmath>
 #include <vector>
 
+constexpr int BAND_ROWS = 256; // fills and clips are computed this many rows at a time
 constexpr double FULL_COVERAGE = 1.0 - 1.0 / 512.0; // rounds to the colour itself
 
 // Coverage of each pixel in the shape's bounding box. Each edge adds signed area to the
@@ -21,80 +22,33 @@ static void add_edge(Coverage& coverage, Point from, Point to);
 static void add_piece(Coverage& coverage, int row, double xa, double xb, double dy);
 static float coverage_from_winding(float winding, FillRule rule);
 static double mask_value(const Clip& clip, int x, int y);
+static void fill_band(Bitmap& bitmap, const Coverage& coverage, const std::vector<float>& values,
+                      Color color, double alpha, const Clip& clip);
+static bool shape_bounds(const std::vector<FlatPath>& polygons, const IntRect& limit,
+                         IntRect& rect);
 static void shrink_image(const uint8_t* pixels, int width, int height, int step_x, int step_y,
                          std::vector<uint8_t>& out, int& out_width, int& out_height);
 
 void raster_fill(Bitmap& bitmap, const std::vector<FlatPath>& polygons, FillRule rule, Color color,
                  double alpha, const Clip& clip)
 {
+    // In bands of rows: the coverage buffers (8 bytes a pixel) then stay small even for a
+    // page-sized shape at high zoom.
     IntRect limit = rect_intersect(clip.rect, IntRect{ 0, 0, bitmap.width, bitmap.height });
-    Coverage coverage;
-    std::vector<float> values;
-    if (alpha <= 0.0 || !compute_coverage(polygons, limit, rule, coverage, values))
+    if (alpha <= 0.0)
     {
         return;
     }
-
-    double source[3] = { color.r * 255.0, color.g * 255.0, color.b * 255.0 };
-    uint8_t solid[3] = { (uint8_t)(source[0] + 0.5), (uint8_t)(source[1] + 0.5),
-                         (uint8_t)(source[2] + 0.5) };
-    int width = coverage.rect.x1 - coverage.rect.x0;
-    for (int y = coverage.rect.y0; y < coverage.rect.y1; y++)
+    Coverage coverage;
+    std::vector<float> values;
+    for (int band_y = limit.y0; band_y < limit.y1; band_y += BAND_ROWS)
     {
-        const float* row = &values[(size_t)(y - coverage.rect.y0) * (size_t)width];
-        uint8_t* pixels = &bitmap.pixels[((size_t)y * (size_t)bitmap.width) * 4];
-        for (int i = 0; i < width; i++)
+        IntRect band = limit;
+        band.y0 = band_y;
+        band.y1 = std::min(limit.y1, band_y + BAND_ROWS);
+        if (compute_coverage(polygons, band, rule, coverage, values))
         {
-            int x = coverage.rect.x0 + i;
-            double a = row[i] * alpha;
-            if (a <= 0.0)
-            {
-                continue;
-            }
-            if (clip.mask != nullptr)
-            {
-                a *= mask_value(clip, x, y);
-                if (a <= 0.0)
-                {
-                    continue;
-                }
-            }
-
-            // Fast paths for the common cases: fully covered (the colour replaces the pixel),
-            // and an opaque pixel below (a plain blend, no division).
-            uint8_t* pixel = &pixels[(size_t)x * 4];
-            if (a >= FULL_COVERAGE)
-            {
-                pixel[0] = solid[0];
-                pixel[1] = solid[1];
-                pixel[2] = solid[2];
-                pixel[3] = 255;
-                continue;
-            }
-            if (pixel[3] == 255)
-            {
-                for (int channel = 0; channel < 3; channel++)
-                {
-                    pixel[channel] =
-                        (uint8_t)(pixel[channel] + (source[channel] - pixel[channel]) * a + 0.5);
-                }
-                continue;
-            }
-
-            // "Source over" with straight alpha: on a transparent pixel (an annotation layer)
-            // the alpha grows with the coverage.
-            double below = pixel[3] / 255.0;
-            double result = a + below * (1.0 - a);
-            if (result <= 0.0)
-            {
-                continue;
-            }
-            for (int channel = 0; channel < 3; channel++)
-            {
-                double value = (source[channel] * a + pixel[channel] * below * (1.0 - a)) / result;
-                pixel[channel] = (uint8_t)(value + 0.5);
-            }
-            pixel[3] = (uint8_t)(result * 255.0 + 0.5);
+            fill_band(bitmap, coverage, values, color, alpha, clip);
         }
     }
 }
@@ -186,26 +140,37 @@ void raster_clip_mask(int width, int height, const std::vector<FlatPath>& polygo
 {
     mask.clear();
     IntRect limit = rect_intersect(clip.rect, IntRect{ 0, 0, width, height });
-    Coverage coverage;
-    std::vector<float> values;
-    if (!compute_coverage(polygons, limit, rule, coverage, values))
+    if (!shape_bounds(polygons, limit, rect))
     {
         rect = IntRect{};
         return;
     }
 
-    rect = coverage.rect;
-    int cover_width = coverage.rect.x1 - coverage.rect.x0;
-    int cover_height = coverage.rect.y1 - coverage.rect.y0;
+    int cover_width = rect.x1 - rect.x0;
+    int cover_height = rect.y1 - rect.y0;
     mask.assign((size_t)cover_width * (size_t)cover_height, 0);
-    for (int row = 0; row < cover_height; row++)
+    Coverage coverage;
+    std::vector<float> values;
+    for (int band_y = rect.y0; band_y < rect.y1; band_y += BAND_ROWS)
     {
-        for (int i = 0; i < cover_width; i++)
+        IntRect band = rect;
+        band.y0 = band_y;
+        band.y1 = std::min(rect.y1, band_y + BAND_ROWS);
+        if (!compute_coverage(polygons, band, rule, coverage, values))
         {
-            size_t index = (size_t)row * (size_t)cover_width + (size_t)i;
-            double a =
-                values[index] * mask_value(clip, coverage.rect.x0 + i, coverage.rect.y0 + row);
-            mask[index] = (uint8_t)(a * 255.0 + 0.5);
+            continue;
+        }
+        int band_width = coverage.rect.x1 - coverage.rect.x0;
+        for (int y = coverage.rect.y0; y < coverage.rect.y1; y++)
+        {
+            for (int x = coverage.rect.x0; x < coverage.rect.x1; x++)
+            {
+                double a = values[(size_t)(y - coverage.rect.y0) * (size_t)band_width +
+                                  (size_t)(x - coverage.rect.x0)] *
+                           mask_value(clip, x, y);
+                mask[(size_t)(y - rect.y0) * (size_t)cover_width + (size_t)(x - rect.x0)] =
+                    (uint8_t)(a * 255.0 + 0.5);
+            }
         }
     }
 }
@@ -230,32 +195,7 @@ bool rect_is_empty(const IntRect& r)
 static bool compute_coverage(const std::vector<FlatPath>& polygons, const IntRect& limit,
                              FillRule rule, Coverage& coverage, std::vector<float>& row_values)
 {
-    double min_x = 1e300;
-    double min_y = 1e300;
-    double max_x = -1e300;
-    double max_y = -1e300;
-    for (const FlatPath& polygon : polygons)
-    {
-        for (const Point& p : polygon.points)
-        {
-            min_x = std::fmin(min_x, p.x);
-            min_y = std::fmin(min_y, p.y);
-            max_x = std::fmax(max_x, p.x);
-            max_y = std::fmax(max_y, p.y);
-        }
-    }
-    if (min_x > max_x)
-    {
-        return false;
-    }
-
-    IntRect bounds;
-    bounds.x0 = (int)std::fmax(std::floor(min_x), -1e9);
-    bounds.y0 = (int)std::fmax(std::floor(min_y), -1e9);
-    bounds.x1 = (int)std::fmin(std::ceil(max_x) + 1, 1e9);
-    bounds.y1 = (int)std::fmin(std::ceil(max_y) + 1, 1e9);
-    coverage.rect = rect_intersect(bounds, limit);
-    if (rect_is_empty(coverage.rect))
+    if (!shape_bounds(polygons, limit, coverage.rect))
     {
         return false;
     }
@@ -446,6 +386,106 @@ static void shrink_image(const uint8_t* pixels, int width, int height, int step_
                 target[channel] = (uint8_t)(sums[channel] / sums[3] + 0.5);
             }
             target[3] = (uint8_t)(sums[3] / count + 0.5);
+        }
+    }
+}
+
+// The pixels the polygons' bounding box covers, within limit. False if none.
+static bool shape_bounds(const std::vector<FlatPath>& polygons, const IntRect& limit,
+                         IntRect& rect)
+{
+    double min_x = 1e300;
+    double min_y = 1e300;
+    double max_x = -1e300;
+    double max_y = -1e300;
+    for (const FlatPath& polygon : polygons)
+    {
+        for (const Point& p : polygon.points)
+        {
+            min_x = std::fmin(min_x, p.x);
+            min_y = std::fmin(min_y, p.y);
+            max_x = std::fmax(max_x, p.x);
+            max_y = std::fmax(max_y, p.y);
+        }
+    }
+    if (min_x > max_x)
+    {
+        return false;
+    }
+
+    IntRect bounds;
+    bounds.x0 = (int)std::fmax(std::floor(min_x), -1e9);
+    bounds.y0 = (int)std::fmax(std::floor(min_y), -1e9);
+    bounds.x1 = (int)std::fmin(std::ceil(max_x) + 1, 1e9);
+    bounds.y1 = (int)std::fmin(std::ceil(max_y) + 1, 1e9);
+    rect = rect_intersect(bounds, limit);
+    return !rect_is_empty(rect);
+}
+
+// Blends the colour into the bitmap by one band's coverage.
+static void fill_band(Bitmap& bitmap, const Coverage& coverage, const std::vector<float>& values,
+                      Color color, double alpha, const Clip& clip)
+{
+    double source[3] = { color.r * 255.0, color.g * 255.0, color.b * 255.0 };
+    uint8_t solid[3] = { (uint8_t)(source[0] + 0.5), (uint8_t)(source[1] + 0.5),
+                         (uint8_t)(source[2] + 0.5) };
+    int width = coverage.rect.x1 - coverage.rect.x0;
+    for (int y = coverage.rect.y0; y < coverage.rect.y1; y++)
+    {
+        const float* row = &values[(size_t)(y - coverage.rect.y0) * (size_t)width];
+        uint8_t* pixels = &bitmap.pixels[((size_t)y * (size_t)bitmap.width) * 4];
+        for (int i = 0; i < width; i++)
+        {
+            int x = coverage.rect.x0 + i;
+            double a = row[i] * alpha;
+            if (a <= 0.0)
+            {
+                continue;
+            }
+            if (clip.mask != nullptr)
+            {
+                a *= mask_value(clip, x, y);
+                if (a <= 0.0)
+                {
+                    continue;
+                }
+            }
+
+            // Fast paths for the common cases: fully covered (the colour replaces the pixel),
+            // and an opaque pixel below (a plain blend, no division).
+            uint8_t* pixel = &pixels[(size_t)x * 4];
+            if (a >= FULL_COVERAGE)
+            {
+                pixel[0] = solid[0];
+                pixel[1] = solid[1];
+                pixel[2] = solid[2];
+                pixel[3] = 255;
+                continue;
+            }
+            if (pixel[3] == 255)
+            {
+                for (int channel = 0; channel < 3; channel++)
+                {
+                    pixel[channel] =
+                        (uint8_t)(pixel[channel] + (source[channel] - pixel[channel]) * a + 0.5);
+                }
+                continue;
+            }
+
+            // "Source over" with straight alpha: on a transparent pixel (an annotation layer)
+            // the alpha grows with the coverage.
+            double below = pixel[3] / 255.0;
+            double result = a + below * (1.0 - a);
+            if (result <= 0.0)
+            {
+                continue;
+            }
+            for (int channel = 0; channel < 3; channel++)
+            {
+                double value = (source[channel] * a + pixel[channel] * below * (1.0 - a)) / result;
+                pixel[channel] = (uint8_t)(value + 0.5);
+            }
+            pixel[3] = (uint8_t)(result * 255.0 + 0.5);
         }
     }
 }
