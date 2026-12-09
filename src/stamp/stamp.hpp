@@ -56,6 +56,11 @@ void stamp_place(const Stamp& stamp, const Settings& settings, time_t when, size
 void stamp_from_markups(const std::string& name, const std::vector<Markup>& markups,
                         const Settings& settings, time_t when, Stamp& stamp);
 
+// A stamp of one ink markup from pen strokes in display points (any origin), e.g. a signature
+// drawn on the signature pad. Returns false if there are no points.
+bool stamp_from_strokes(const std::string& name, const std::vector<std::vector<Point>>& strokes,
+                        Color color, double line_width, Stamp& stamp);
+
 // Draws the stamp as it would be placed now, for previews, into a transparent bitmap.
 void stamp_draw(const Stamp& stamp, const Settings& settings, PdfFont& font,
                 double pixels_per_point, Bitmap& bitmap);

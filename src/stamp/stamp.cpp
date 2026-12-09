@@ -321,6 +321,35 @@ void stamp_from_markups(const std::string& name, const std::vector<Markup>& mark
     }
 }
 
+bool stamp_from_strokes(const std::string& name, const std::vector<std::vector<Point>>& strokes,
+                        Color color, double line_width, Stamp& stamp)
+{
+    stamp = Stamp{};
+    stamp.name = name;
+    Markup markup;
+    markup.kind = MarkupKind::INK;
+    markup.color = color;
+    markup.line_width = line_width;
+    for (const std::vector<Point>& stroke : strokes)
+    {
+        if (!stroke.empty())
+        {
+            markup.strokes.push_back(stroke);
+        }
+    }
+    if (markup.strokes.empty())
+    {
+        return false;
+    }
+
+    // The box starts at the stamp's corner.
+    markup_fit_strokes(markup);
+    markup.x = 0.0;
+    markup.y = 0.0;
+    stamp.markups.push_back(markup);
+    return true;
+}
+
 void stamp_draw(const Stamp& stamp, const Settings& settings, PdfFont& font,
                 double pixels_per_point, Bitmap& bitmap)
 {

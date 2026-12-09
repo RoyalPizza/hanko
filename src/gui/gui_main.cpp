@@ -59,6 +59,15 @@ constexpr float TITLE_ICON_RADIUS = 0.36f;   // of the title row's height
 constexpr ImU32 TITLE_ICON_COLOR = IM_COL32(200, 30, 36, 255); // the seal's red
 constexpr ImU32 WINDOW_BUTTON_HOVER = IM_COL32(255, 255, 255, 30);
 constexpr ImU32 CLOSE_BUTTON_HOVER = IM_COL32(196, 43, 28, 255);
+// --test-signature: a wave across the pad and a dot after it, in pad points.
+constexpr int TEST_SIGNATURE_POINTS = 200;
+constexpr double TEST_SIGNATURE_WAVES = 3.0;
+constexpr double TEST_SIGNATURE_LEFT = 20.0;
+constexpr double TEST_SIGNATURE_WIDTH = 180.0;
+constexpr double TEST_SIGNATURE_MIDDLE = 45.0;
+constexpr double TEST_SIGNATURE_AMPLITUDE = 15.0;
+constexpr Point TEST_SIGNATURE_DOT = { 215.0, 30.0 };
+constexpr double TWO_PI = 6.283185307179586;
 
 // Handle names for --test-resize.
 struct HandleName
@@ -162,6 +171,7 @@ static void open_file_dialog();
 static bool save_file_dialog(std::string& path);
 static void read_command_line();
 static bool values_follow(LPWSTR* arguments, int count, int i, int values);
+static void test_signature();
 static void soak_step();
 static void save_screenshot();
 static void set_window_icons(UINT dpi);
@@ -747,6 +757,10 @@ static void draw_menu()
             }
         }
         ImGui::Separator();
+        if (ImGui::MenuItem("New Signature..."))
+        {
+            tools_new_signature(gui.tools);
+        }
         if (ImGui::MenuItem("Settings..."))
         {
             gui.tools.show_settings = true;
@@ -1509,7 +1523,7 @@ static bool save_file_dialog(std::string& path)
 // [--test-move dx dy] [--test-delete] [--test-text x y text] [--test-date x y]
 // [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-snapshot x y width height px py]
 // [--test-resize handle dx dy]
-// [--test-save-stamp] [--save-as out.pdf] [--test-soak seconds]
+// [--test-save-stamp] [--save-as out.pdf] [--test-soak seconds] [--test-signature]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a person.
 static void read_command_line()
 {
@@ -1531,6 +1545,7 @@ static void read_command_line()
     // --test-text/--test-date/--test-line/--test-stamp in order: the option, then its values.
     std::vector<std::vector<std::string>> places;
     bool save_stamp = false;
+    bool signature = false;
     Handle resize_handle = Handle::NONE;
     double resize_x = 0.0;
     double resize_y = 0.0;
@@ -1607,6 +1622,11 @@ static void read_command_line()
             delete_selected = true;
             continue;
         }
+        if (argument == "--test-signature")
+        {
+            signature = true;
+            continue;
+        }
         if (argument == "--test-save-stamp")
         {
             save_stamp = true;
@@ -1674,6 +1694,10 @@ static void read_command_line()
     }
     LocalFree(arguments);
 
+    if (signature)
+    {
+        test_signature();
+    }
     if (!file.empty())
     {
         open_file(file);
@@ -1802,6 +1826,22 @@ static bool values_follow(LPWSTR* arguments, int count, int i, int values)
         }
     }
     return true;
+}
+
+// --test-signature: the signature pad open, with a stroke on it as if drawn with the mouse.
+static void test_signature()
+{
+    tools_new_signature(gui.tools);
+    std::vector<Point> wave;
+    for (int i = 0; i < TEST_SIGNATURE_POINTS; i++)
+    {
+        double t = (double)i / (TEST_SIGNATURE_POINTS - 1);
+        double angle = t * TEST_SIGNATURE_WAVES * TWO_PI;
+        wave.push_back({ TEST_SIGNATURE_LEFT + t * TEST_SIGNATURE_WIDTH,
+                         TEST_SIGNATURE_MIDDLE - TEST_SIGNATURE_AMPLITUDE * std::sin(angle) });
+    }
+    gui.tools.signature_strokes.push_back(wave);
+    gui.tools.signature_strokes.push_back({ TEST_SIGNATURE_DOT });
 }
 
 // One step of --test-soak, before each frame: a zoom every few frames (cycling 10% to 800%),

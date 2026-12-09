@@ -3,7 +3,7 @@
 State at the end of the last session, so a new session can pick up without the old conversation.
 Update it after every finished task and before stopping.
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-09.
 
 ## Where we are
 
@@ -42,6 +42,8 @@ Last updated: 2026-12-08.
 - Pushing and releases (owner, 2026-12-08): push after committing, no need to ask. At major
   milestones or when the owner wants a build: bump src/version.hpp, release build, tag and
   `gh release create vX.Y.Z bin\hanko.exe bin\hanko-cli.exe`. v0.8.0 = M8, v0.9.0 = M9, v0.10.0 = stress round.
+- Signature pad (2026-12-09, committed): "New signature..." in the stamps panel and
+  Tools menu opens a pad; the drawing is saved as an ink stamp. Owner to try it.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).
@@ -101,7 +103,7 @@ Git repo on `main`, remote `origin` (GitHub). Clone with `--recursive` (ImGui su
 ## How to check things
 
 - `.\build.bat` (debug) or `.\build.bat release`, by full path from PowerShell.
-- `bin\hanko-cli.exe test`: 144 checks, must all pass.
+- `bin\hanko-cli.exe test`: 200 checks, must all pass.
 - `bin\hanko.exe <file> [--zoom percent] [--page n] --screenshot out.bmp`: viewer check.
 - `bin\hanko-cli.exe render <file> <page> <out.bmp> [dpi]`; view BMPs by converting to PNG.
 - `bin\hanko-cli.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.

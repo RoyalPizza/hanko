@@ -165,6 +165,7 @@ static void test_render_review_fixes(TestRun& run);
 static void test_stamps(TestRun& run);
 static void test_markup_write(TestRun& run);
 static void test_lines_and_stamps(TestRun& run);
+static void test_signature_stamp(TestRun& run);
 static void test_markup_resize(TestRun& run);
 static void test_snapshots(TestRun& run);
 static void test_images(TestRun& run);
@@ -203,6 +204,7 @@ int tests_run()
     test_stamps(run);
     test_markup_write(run);
     test_lines_and_stamps(run);
+    test_signature_stamp(run);
     test_markup_resize(run);
     test_snapshots(run);
     test_images(run);
@@ -961,6 +963,69 @@ static void test_lines_and_stamps(TestRun& run)
     Bitmap preview;
     stamp_draw(stamp, settings, font, 1.0, preview);
     check(run, preview.width > 40 && preview.height > 10, "stamp_draw: preview size");
+}
+
+// A signature from the pad: one ink markup at the stamp's corner, kept through the stamps file,
+// and written as an Ink annotation when placed.
+static void test_signature_stamp(TestRun& run)
+{
+    Stamp empty;
+    check(run, !stamp_from_strokes("Empty", { {} }, Color{}, 1.5, empty),
+          "signature: no points, no stamp");
+
+    std::vector<std::vector<Point>> strokes = {
+        { { 30.0, 40.0 }, { 80.0, 20.0 }, { 130.0, 45.0 } }, { { 140.0, 30.0 } }
+    };
+    Color blue = { 0.0, 0.0, 1.0 };
+    Stamp stamp;
+    check(run, stamp_from_strokes("Signature", strokes, blue, 2.0, stamp), "signature: made");
+    if (stamp.markups.size() != 1)
+    {
+        check(run, false, "signature: one markup");
+        return;
+    }
+    const Markup& ink = stamp.markups[0];
+    check(run,
+          ink.kind == MarkupKind::INK && ink.strokes.size() == 2 && ink.x == 0.0 && ink.y == 0.0 &&
+              std::fabs(ink.width - 112.0) < 0.001 && std::fabs(ink.height - 27.0) < 0.001 &&
+              std::fabs(ink.strokes[0][0].x - 1.0) < 0.001 && ink.color.b > 0.99,
+          "signature: one ink markup at the corner, box around both strokes and the pen");
+
+    IniFile written;
+    stamps_to_ini({ stamp }, written);
+    IniFile reread;
+    ini_parse(ini_format(written), reread);
+    std::vector<Stamp> again;
+    check(run,
+          stamps_from_ini(reread, again) && again.size() == 1 && again[0].name == "Signature" &&
+              again[0].markups.size() == 1 && again[0].markups[0].strokes.size() == 2 &&
+              again[0].markups[0].strokes[1].size() == 1 &&
+              std::fabs(again[0].markups[0].line_width - 2.0) < 0.001,
+          "signature: stamps file round trip");
+
+    FontFiles files;
+    PdfFont font;
+    markup_load_font(files, font);
+    Settings settings;
+    settings.author = "Tester";
+    time_t when = time(nullptr);
+    std::vector<Markup> placed;
+    stamp_place(stamp, settings, when, 0, 100.0, 100.0, font, placed);
+    PdfDocument document;
+    document.data = to_bytes(build_page_pdf("", 0, ""));
+    check(run, pdf_document_load(document), "signature: page loads");
+    std::vector<uint8_t> out;
+    check(run, markup_write(document, placed, {}, when, out), "signature: placed and written");
+    PdfDocument result;
+    result.data = out;
+    std::vector<PdfAnnotation> annotations;
+    check(run, pdf_document_load(result), "signature: result loads");
+    pdf_page_annotations(result, 0, annotations);
+    check(run,
+          annotations.size() == 1 &&
+              pdf_is_name(pdf_dictionary_get(*annotations[0].object, "Subtype"), "Ink") &&
+              pdf_dictionary_get(*annotations[0].object, "InkList") != nullptr,
+          "signature: an Ink annotation with /InkList");
 }
 
 // Pixels in the rectangle that aren't white.

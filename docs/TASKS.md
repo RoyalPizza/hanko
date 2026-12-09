@@ -180,6 +180,13 @@ end to end) and a soak mode.
 - [x] Shorten long tab names so more tabs fit; full file name in a
       tooltip when hovering the tab
 
+## Small: signature pad (owner, 2026-12-09)
+
+- [x] "New signature..." in the stamps panel and the Tools menu: a pad to sign on with the
+      mouse or a pen (toolbar colour and width), Clear, a name, Save as stamp. Saved as one
+      ink stamp and picked right away. `stamp_from_strokes`, `--test-signature`
+- [ ] Owner: sign on the pad, place the stamp, check it in Foxit
+
 ## Notes
 
 Things learned while doing the tasks above.
@@ -413,3 +420,7 @@ Things learned while doing the tasks above.
   objects that fail only because of the depth limit aren't marked failed; duplicate entries in
   an object stream header keep the first; annotations save the page state on the stack (its
   clip mask could be freed while an annotation was drawn).
+- Signature pad: 240 x 80 pt drawn at 2 px a point (times the monitor scale), so a mouse
+  signature is about stamp size when placed. Points recorded every 0.5 pt like the Pen tool; a
+  click alone is a one-point stroke, drawn and saved as a dot (round cap). The pad draws round
+  dots at every point so it looks like the saved ink's round caps and joins.

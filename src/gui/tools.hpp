@@ -2,6 +2,7 @@
 
 #include "font/pdf_font.hpp"
 #include "gui/texture.hpp"
+#include "render/geometry.hpp"
 #include "settings.hpp"
 #include "stamp/stamp.hpp"
 
@@ -52,6 +53,12 @@ struct Tools
     std::vector<Markup> stamp_source;
     char stamp_name[MAX_STAMP_NAME] = {};
 
+    // "New signature": strokes drawn on the pad, in points from its top-left corner.
+    bool show_signature = false;
+    bool signing = false; // the mouse is down on the pad
+    std::vector<std::vector<Point>> signature_strokes;
+    char signature_name[MAX_STAMP_NAME] = {};
+
     int rename_index = -1; // stamp being renamed from the panel
     int delete_index = -1; // stamp waiting for "Delete?" to be answered
     char rename_buffer[MAX_STAMP_NAME] = {};
@@ -91,8 +98,11 @@ void tools_handle_keys(Tools& tools);
 // right click to rename or delete.
 void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scale);
 
-// Settings, and the name question for "Save as stamp". Call once per frame.
+// Settings, the name question for "Save as stamp" and the signature pad. Call once per frame.
 void tools_draw_dialogs(Tools& tools);
+
+// Opens the signature pad: sign with the mouse or a pen, and it is saved as an ink stamp.
+void tools_new_signature(Tools& tools);
 
 // Starts "Save as stamp" for these markups (asks for a name).
 void tools_save_as_stamp(Tools& tools, const std::vector<Markup>& markups);

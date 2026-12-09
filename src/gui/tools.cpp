@@ -5,6 +5,7 @@
 
 #include "imgui.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -26,6 +27,16 @@ constexpr const char* SETTINGS_TITLE = "Settings";
 constexpr const char* NAME_TITLE = "Save as stamp";
 constexpr const char* RENAME_TITLE = "Rename stamp";
 constexpr const char* DELETE_TITLE = "Delete stamp";
+constexpr const char* SIGNATURE_TITLE = "New signature";
+constexpr const char* SIGNATURE_DEFAULT_NAME = "Signature";
+constexpr float SIGNATURE_WIDTH = 240.0f; // the pad, in points (about 3.3 x 1.1 inches)
+constexpr float SIGNATURE_HEIGHT = 80.0f;
+constexpr float SIGNATURE_PIXELS_PER_POINT = 2.0f; // before monitor scale
+constexpr float SIGNATURE_LINE_Y = 0.75f;          // the line to sign on, as part of the height
+constexpr float SIGNATURE_MARGIN = 12.0f;          // points between the pad's edge and its line
+constexpr double SIGNATURE_STEP = 0.5;             // points between recorded pen points
+constexpr ImU32 SIGNATURE_PAPER = IM_COL32(255, 255, 255, 255);
+constexpr ImU32 SIGNATURE_GUIDE = IM_COL32(170, 170, 170, 255);
 
 struct ToolButton
 {
@@ -47,6 +58,8 @@ constexpr ToolButton TOOL_BUTTONS[] = {
 };
 
 static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale);
+static void draw_signature_dialog(Tools& tools);
+static void draw_signature_pad(Tools& tools);
 static void copy_text(char* buffer, size_t size, const std::string& text);
 
 void tools_init(Tools& tools)
@@ -190,6 +203,11 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("Keys 1-9 pick the first nine. Drag to reorder, right click to rename.");
     ImGui::PopStyleColor();
+    if (ImGui::Button(ICON_SIGNATURE "  New signature..."))
+    {
+        tools_new_signature(tools);
+    }
+    ImGui::SetItemTooltip("Sign with the mouse or a pen; it becomes a stamp");
     ImGui::Separator();
 
     int move_from = -1;
@@ -292,6 +310,14 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
     }
 }
 
+void tools_new_signature(Tools& tools)
+{
+    tools.show_signature = true;
+    tools.signing = false;
+    tools.signature_strokes.clear();
+    copy_text(tools.signature_name, sizeof(tools.signature_name), SIGNATURE_DEFAULT_NAME);
+}
+
 void tools_save_as_stamp(Tools& tools, const std::vector<Markup>& markups)
 {
     if (markups.empty())
@@ -352,6 +378,8 @@ void tools_draw_dialogs(Tools& tools)
         }
         ImGui::EndPopup();
     }
+
+    draw_signature_dialog(tools);
 
     // Rename a stamp.
     if (tools.rename_index >= 0)
@@ -460,6 +488,122 @@ static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale)
         texture_create(device, bitmap, tools.previews[i]);
     }
     tools.previews_scale = scale;
+}
+
+// The "New signature" dialog: the pad, a name, and Save as a stamp.
+static void draw_signature_dialog(Tools& tools)
+{
+    if (tools.show_signature)
+    {
+        ImGui::OpenPopup(SIGNATURE_TITLE);
+        tools.show_signature = false;
+    }
+    if (!ImGui::BeginPopupModal(SIGNATURE_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        return;
+    }
+
+    ImGui::TextUnformatted("Sign with the mouse or a pen. Colour and width from the toolbar.");
+    draw_signature_pad(tools);
+    if (ImGui::Button("Clear"))
+    {
+        tools.signature_strokes.clear();
+        tools.signing = false;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Name").x -
+                            ImGui::GetStyle().ItemInnerSpacing.x);
+    bool enter = ImGui::InputText("Name", tools.signature_name, sizeof(tools.signature_name),
+                                  ImGuiInputTextFlags_EnterReturnsTrue);
+
+    bool ready = !tools.signature_strokes.empty() && tools.signature_name[0] != '\0';
+    ImGui::BeginDisabled(!ready);
+    bool save = ImGui::Button("Save as stamp") || (enter && ready);
+    ImGui::EndDisabled();
+    Stamp stamp;
+    if (save && stamp_from_strokes(tools.signature_name, tools.signature_strokes, tools.color,
+                                   tools.line_width, stamp))
+    {
+        // Picked right away, so the next click places it.
+        tools.stamps.push_back(stamp);
+        tools.stamps_changed = true;
+        tools_select_stamp(tools, (int)tools.stamps.size() - 1);
+        tools.signature_strokes.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        tools.signature_strokes.clear();
+        tools.signing = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// The pad: white paper with a line to sign on. A left drag adds a stroke, like the Pen tool.
+static void draw_signature_pad(Tools& tools)
+{
+    float scale = SIGNATURE_PIXELS_PER_POINT * ImGui::GetStyle().FontScaleDpi;
+    ImVec2 corner = ImGui::GetCursorScreenPos();
+    ImVec2 size(SIGNATURE_WIDTH * scale, SIGNATURE_HEIGHT * scale);
+    ImVec2 end(corner.x + size.x, corner.y + size.y);
+    ImGui::InvisibleButton("pad", size);
+
+    // The mouse in pad points, kept on the pad.
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    Point here = { std::fmin(std::fmax((mouse.x - corner.x) / scale, 0.0f), SIGNATURE_WIDTH),
+                   std::fmin(std::fmax((mouse.y - corner.y) / scale, 0.0f), SIGNATURE_HEIGHT) };
+    if (ImGui::IsItemActivated())
+    {
+        tools.signature_strokes.push_back({ here });
+        tools.signing = true;
+    }
+    else if (ImGui::IsItemActive() && tools.signing && !tools.signature_strokes.empty())
+    {
+        std::vector<Point>& stroke = tools.signature_strokes.back();
+        double dx = here.x - stroke.back().x;
+        double dy = here.y - stroke.back().y;
+        if (dx * dx + dy * dy >= SIGNATURE_STEP * SIGNATURE_STEP)
+        {
+            stroke.push_back(here);
+        }
+    }
+    if (!ImGui::IsItemActive())
+    {
+        tools.signing = false;
+    }
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(corner, end, true);
+    draw->AddRectFilled(corner, end, SIGNATURE_PAPER);
+    float line_y = corner.y + size.y * SIGNATURE_LINE_Y;
+    float margin = SIGNATURE_MARGIN * scale;
+    draw->AddLine(ImVec2(corner.x + margin, line_y), ImVec2(end.x - margin, line_y),
+                  SIGNATURE_GUIDE);
+    if (tools.signature_strokes.empty())
+    {
+        draw->AddText(ImVec2(corner.x + margin, line_y + ImGui::GetStyle().ItemSpacing.y),
+                      SIGNATURE_GUIDE, "Sign here");
+    }
+
+    // Round dots at every point make round caps and joins, as the saved ink has.
+    ImU32 color = ImGui::ColorConvertFloat4ToU32(
+        ImVec4((float)tools.color.r, (float)tools.color.g, (float)tools.color.b, 1.0f));
+    float width = (float)tools.line_width * scale;
+    std::vector<ImVec2> points;
+    for (const std::vector<Point>& stroke : tools.signature_strokes)
+    {
+        points.clear();
+        for (const Point& p : stroke)
+        {
+            ImVec2 at(corner.x + (float)p.x * scale, corner.y + (float)p.y * scale);
+            points.push_back(at);
+            draw->AddCircleFilled(at, width / 2.0f, color);
+        }
+        draw->AddPolyline(points.data(), (int)points.size(), color, ImDrawFlags_None, width);
+    }
+    draw->PopClipRect();
 }
 
 static void copy_text(char* buffer, size_t size, const std::string& text)
