@@ -11,6 +11,9 @@ constexpr int CODE_LENGTH_CODES = 19;
 constexpr int END_OF_BLOCK = 256;
 constexpr int FIRST_LENGTH_CODE = 257;
 constexpr int LENGTH_CODE_COUNT = 29;
+// Deflate expands up to 1032:1, and filters can be chained, so a few KB can claim gigabytes.
+// No stream we use (content, fonts, object and xref streams) comes near this.
+constexpr size_t MAX_OUTPUT = (size_t)256 * 1024 * 1024;
 
 // RFC 1951 §3.2.5: base lengths and extra bits for length codes 257..285.
 constexpr std::array<uint16_t, LENGTH_CODE_COUNT> LENGTH_BASE = {
@@ -245,6 +248,11 @@ static bool inflate_stored(BitReader& reader, std::vector<uint8_t>& out)
         return false;
     }
 
+    if (out.size() + len > MAX_OUTPUT)
+    {
+        return false;
+    }
+
     size_t available = reader.len - reader.position;
     size_t copy = len <= available ? len : available;
     out.insert(out.end(), reader.data + reader.position, reader.data + reader.position + copy);
@@ -389,6 +397,11 @@ static bool inflate_codes(BitReader& reader, const Huffman& literals, const Huff
     {
         int symbol = 0;
         if (!huffman_decode(reader, literals, symbol))
+        {
+            return false;
+        }
+
+        if (out.size() >= MAX_OUTPUT)
         {
             return false;
         }

@@ -29,12 +29,10 @@ void pdf_update_init(const PdfDocument& document, PdfUpdate& update)
 {
     update.objects.clear();
 
-    int64_t size = 0;
-    pdf_get_int(pdf_dictionary_get(document.trailer, "Size"), size);
-    if (size < (int64_t)document.xref.size())
-    {
-        size = (int64_t)document.xref.size();
-    }
+    // Not the trailer's /Size itself: pdf_xref_load already grew the xref to it when it is
+    // believable, and a crafted one (2^31, 2^40) would make numbers that overflow an int or
+    // that no reader, this one included, accepts.
+    size_t size = document.xref.size();
     update.next_number = size > 0 ? (int)size : 1;
 }
 

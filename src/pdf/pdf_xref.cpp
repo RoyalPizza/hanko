@@ -232,7 +232,7 @@ static bool read_table(PdfDocument& document, PdfLexer& lexer, std::vector<uint8
 
         int64_t start = token.integer;
         int64_t count = count_token.integer;
-        if (start < 0 || count < 0 || start + count > MAX_OBJECTS)
+        if (start < 0 || count < 0 || start > MAX_OBJECTS || count > MAX_OBJECTS - start)
         {
             return false;
         }
@@ -344,7 +344,7 @@ static bool read_stream(PdfDocument& document, size_t offset, std::vector<uint8_
     {
         int64_t start = ranges[r];
         int64_t count = ranges[r + 1];
-        if (start < 0 || count < 0 || start + count > MAX_OBJECTS)
+        if (start < 0 || count < 0 || start > MAX_OBJECTS || count > MAX_OBJECTS - start)
         {
             return false;
         }

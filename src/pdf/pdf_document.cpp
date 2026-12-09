@@ -7,9 +7,14 @@
 #include "pdf/pdf_parser.hpp"
 #include "pdf/pdf_xref.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 constexpr int MAX_REFERENCE_CHAIN = 32;
+// Loading one object can load others (a stream's indirect /Length, an object stream, its
+// /Filter...), each of which can load more. Deeper than this is a crafted chain: give up on it
+// rather than overflow the stack.
+constexpr int MAX_LOAD_DEPTH = 32;
 constexpr int MAX_PAGE_DEPTH = 64;
 constexpr size_t MAX_FILTERS = 8;
 constexpr std::array<double, 4> DEFAULT_MEDIA_BOX = { 0.0, 0.0, 612.0, 792.0 }; // US Letter
@@ -106,10 +111,20 @@ const PdfObject* pdf_document_get(PdfDocument& document, int number)
             break;
     }
 
+    if (document.load_depth >= MAX_LOAD_DEPTH)
+    {
+        // Not marked FAILED: from a shallower start the object may still load.
+        document.depth_limit_hit = true;
+        return &NULL_OBJECT;
+    }
+
     document.object_states[number] = PdfLoadState::LOADING;
     const PdfXrefEntry entry = document.xref[index];
     PdfObject object;
     bool ok = false;
+    bool outer_limit_hit = document.depth_limit_hit;
+    document.depth_limit_hit = false;
+    document.load_depth++;
     switch (entry.type)
     {
         case PdfXrefType::FREE:
@@ -124,10 +139,15 @@ const PdfObject* pdf_document_get(PdfDocument& document, int number)
             ok = load_compressed_object(document, number, entry, object);
             break;
     }
+    document.load_depth--;
+    bool limit_hit = document.depth_limit_hit;
+    document.depth_limit_hit = outer_limit_hit || limit_hit;
 
     if (!ok)
     {
-        document.object_states[number] = PdfLoadState::FAILED;
+        // Failing only because something it needs was too deep isn't final either.
+        document.object_states[number] =
+            limit_hit ? PdfLoadState::NOT_LOADED : PdfLoadState::FAILED;
         return &NULL_OBJECT;
     }
 
@@ -266,10 +286,46 @@ void pdf_document_read_stream_data(PdfDocument& document, size_t stream_start, P
         }
     }
 
-    size_t end = find_keyword(document.data, stream_start, "endstream");
+    if (!document.endstream_offsets_ready)
+    {
+        for (size_t position = find_keyword(document.data, 0, "endstream"); position < size;
+             position = find_keyword(document.data, position + 1, "endstream"))
+        {
+            document.endstream_offsets.push_back(position);
+        }
+        document.endstream_offsets_ready = true;
+    }
+    auto next = std::lower_bound(document.endstream_offsets.begin(),
+                                 document.endstream_offsets.end(), stream_start);
+    size_t end = next != document.endstream_offsets.end() ? *next : size;
     if (end == size)
     {
         log_warning("stream at offset %zu has no endstream", stream_start);
+    }
+
+    // Without an endstream, never past the next object: otherwise each of many such streams
+    // holds a copy of the rest of the file. Only once the xref is complete, and only then (an
+    // xref offset inside a stream mustn't cut a stream that has its endstream).
+    if (document.cache_ready && end == size)
+    {
+        if (!document.object_offsets_ready)
+        {
+            for (const PdfXrefEntry& entry : document.xref)
+            {
+                if (entry.type == PdfXrefType::OFFSET)
+                {
+                    document.object_offsets.push_back(entry.offset);
+                }
+            }
+            std::sort(document.object_offsets.begin(), document.object_offsets.end());
+            document.object_offsets_ready = true;
+        }
+        auto following = std::upper_bound(document.object_offsets.begin(),
+                                          document.object_offsets.end(), stream_start);
+        if (following != document.object_offsets.end() && *following < end)
+        {
+            end = *following;
+        }
     }
 
     // The end-of-line before "endstream" isn't part of the data.
@@ -291,6 +347,11 @@ void pdf_document_reset_cache(PdfDocument& document)
     document.objects.clear();
     document.object_states.clear();
     document.object_streams.clear();
+    document.object_stream_offsets.clear();
+    document.object_offsets.clear();
+    document.object_offsets_ready = false;
+    document.endstream_offsets.clear();
+    document.endstream_offsets_ready = false;
     document.cache_ready = true;
 }
 
@@ -397,27 +458,41 @@ static bool load_compressed_object(PdfDocument& document, int number, const PdfX
     }
 
     PdfLexer lexer;
-    pdf_lexer_init(lexer, decoded->data(), decoded->size(), 0);
-    int64_t found_offset = -1;
-    for (int64_t i = 0; i < count; i++)
+    auto cached = document.object_stream_offsets.find(entry.stream_number);
+    if (cached == document.object_stream_offsets.end())
     {
-        PdfToken number_token;
-        PdfToken offset_token;
-        if (!pdf_lexer_next(lexer, number_token) || number_token.type != PdfTokenType::INTEGER ||
-            !pdf_lexer_next(lexer, offset_token) || offset_token.type != PdfTokenType::INTEGER)
+        // The header: count pairs "number offset".
+        PdfDocument::ObjectStreamIndex index;
+        pdf_lexer_init(lexer, decoded->data(), decoded->size(), 0);
+        for (int64_t i = 0; i < count; i++)
         {
-            break;
-        }
-
-        // Use the index from the xref, but fall back to the number if they disagree.
-        if (number_token.integer == number)
-        {
-            found_offset = offset_token.integer;
-            if (i == entry.stream_index)
+            PdfToken number_token;
+            PdfToken offset_token;
+            if (!pdf_lexer_next(lexer, number_token) ||
+                number_token.type != PdfTokenType::INTEGER ||
+                !pdf_lexer_next(lexer, offset_token) || offset_token.type != PdfTokenType::INTEGER)
             {
                 break;
             }
+            index.pairs.push_back({ number_token.integer, offset_token.integer });
+            index.offsets.emplace(number_token.integer, offset_token.integer); // first one wins
         }
+        cached =
+            document.object_stream_offsets.emplace(entry.stream_number, std::move(index)).first;
+    }
+
+    // Use the index from the xref, but fall back to the number if they disagree.
+    const PdfDocument::ObjectStreamIndex& index = cached->second;
+    int64_t found_offset = -1;
+    if (entry.stream_index >= 0 && (size_t)entry.stream_index < index.pairs.size() &&
+        index.pairs[(size_t)entry.stream_index].first == number)
+    {
+        found_offset = index.pairs[(size_t)entry.stream_index].second;
+    }
+    else
+    {
+        auto found = index.offsets.find(number);
+        found_offset = found != index.offsets.end() ? found->second : -1;
     }
 
     if (found_offset < 0 || (size_t)(first + found_offset) >= decoded->size())

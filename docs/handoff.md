@@ -17,7 +17,7 @@ Last updated: 2026-12-08.
   follows the mouse; Save as stamp from the context menu; Tools > Settings (author, date format).
   Settings and stamps in %APPDATA%\Hanko\hanko.ini / stamps.ini.
 - M6 (Windows integration): red seal icon with a rubber stamp (assets/hanko.ico) on both exes,
-  the window and the taskbar; version info (src/version.hpp, now 0.9.0); manifest (asInvoker, Win10/11, PerMonitorV2,
+  the window and the taskbar; version info (src/version.hpp, now 0.10.0); manifest (asInvoker, Win10/11, PerMonitorV2,
   long paths, common controls); the icon font is embedded in the viewer; Help > About.
 - M7 (resize and cursors): handles on the selection (corners uniform, edges stretch, no edge
   handles with text; a new line alone gets end handles); new text scales its font size, ink and
@@ -37,10 +37,11 @@ Last updated: 2026-12-08.
   masks), JPEG baseline + progressive, ASCIIHex/ASCII85/LZW/RunLength, /ToUnicode for
   substitute fonts, soak mode (--test-soak), GUI-agent fixes. Corpus, GUI and soak results are
   in TASKS.md notes. Remaining gaps: Type 1/CFF programs, Type 3, patterns/shadings,
-  CCITT/JBIG2/JPX, form fields without appearances.
+  CCITT/JBIG2/JPX, form fields without appearances. Fuzzing (ASan, ~94k cases) found no
+  memory-safety bugs; crafted-file crashes, hangs and memory bombs it found are fixed.
 - Pushing and releases (owner, 2026-12-08): push after committing, no need to ask. At major
   milestones or when the owner wants a build: bump src/version.hpp, release build, tag and
-  `gh release create vX.Y.Z bin\hanko.exe bin\hanko-cli.exe`. v0.8.0 = M8, v0.9.0 = M9.
+  `gh release create vX.Y.Z bin\hanko.exe bin\hanko-cli.exe`. v0.8.0 = M8, v0.9.0 = M9, v0.10.0 = stress round.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).

@@ -6,6 +6,10 @@ constexpr uint32_t TAG_TRUETYPE = 0x00010000;
 constexpr uint32_t TAG_TRUE = 0x74727565; // 'true' (old Apple fonts)
 constexpr int MAX_COMPOSITE_DEPTH = 8;
 constexpr int MAX_POINTS = 65536;
+// Glyphs (simple or composite) one outline may be built from. Components can repeat a glyph
+// (or a composite that repeats another), so without a total the work grows exponentially
+// with depth.
+constexpr int MAX_GLYPH_PARTS = 1024;
 
 // Simple glyph flags.
 constexpr uint8_t FLAG_ON_CURVE = 0x01;
@@ -40,8 +44,8 @@ static bool glyph_location(const TrueTypeFont& font, int glyph, uint32_t& offset
 static bool simple_glyph(const TrueTypeFont& font, uint32_t offset, uint32_t len, int contours,
                          Path& out);
 static bool composite_glyph(const TrueTypeFont& font, uint32_t offset, uint32_t len, int depth,
-                            Path& out);
-static bool glyph_path(const TrueTypeFont& font, int glyph, int depth, Path& out);
+                            int& budget, Path& out);
+static bool glyph_path(const TrueTypeFont& font, int glyph, int depth, int& budget, Path& out);
 static void contour_to_path(const std::vector<GlyphPoint>& points, size_t first, size_t last,
                             Path& out);
 
@@ -259,7 +263,8 @@ int truetype_lookup(const TrueTypeFont& font, uint32_t subtable, uint32_t code)
 bool truetype_glyph_path(const TrueTypeFont& font, int glyph, Path& out)
 {
     path_clear(out);
-    if (!glyph_path(font, glyph, 0, out))
+    int budget = MAX_GLYPH_PARTS;
+    if (!glyph_path(font, glyph, 0, budget, out))
     {
         return false;
     }
@@ -386,8 +391,13 @@ static bool glyph_location(const TrueTypeFont& font, int glyph, uint32_t& offset
     return true;
 }
 
-static bool glyph_path(const TrueTypeFont& font, int glyph, int depth, Path& out)
+static bool glyph_path(const TrueTypeFont& font, int glyph, int depth, int& budget, Path& out)
 {
+    if (--budget < 0)
+    {
+        return false;
+    }
+
     uint32_t offset = 0;
     uint32_t len = 0;
     if (!glyph_location(font, glyph, offset, len))
@@ -408,7 +418,7 @@ static bool glyph_path(const TrueTypeFont& font, int glyph, int depth, Path& out
     {
         return simple_glyph(font, offset, len, contours, out);
     }
-    return composite_glyph(font, offset, len, depth, out);
+    return composite_glyph(font, offset, len, depth, budget, out);
 }
 
 // Header (10 bytes), contour end points, instructions, flags, then x and y deltas.
@@ -583,7 +593,7 @@ static void contour_to_path(const std::vector<GlyphPoint>& points, size_t first,
 
 // A composite glyph places other glyphs with an offset and an optional 2x2 transform.
 static bool composite_glyph(const TrueTypeFont& font, uint32_t offset, uint32_t len, int depth,
-                            Path& out)
+                            int& budget, Path& out)
 {
     if (depth >= MAX_COMPOSITE_DEPTH)
     {
@@ -668,9 +678,17 @@ static bool composite_glyph(const TrueTypeFont& font, uint32_t offset, uint32_t 
         m.f = dy;
 
         Path part;
-        if (!glyph_path(font, component, depth + 1, part))
+        if (!glyph_path(font, component, depth + 1, budget, part))
         {
+            if (budget < 0)
+            {
+                return false;
+            }
             continue;
+        }
+        if (out.points.size() + part.points.size() > (size_t)MAX_POINTS * 4)
+        {
+            return false;
         }
         size_t point_index = 0;
         for (PathVerb verb : part.verbs)

@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // An open PDF file: cross-reference table, object cache, page list. ISO 32000-1 §7.5, §7.7.
@@ -62,8 +63,27 @@ struct PdfDocument
     // their addresses stay stable as more are loaded.
     std::unordered_map<int, PdfObject> objects;
     std::unordered_map<int, PdfLoadState> object_states;
-    bool cache_ready = false; // false while the xref is still being read
+    bool cache_ready = false;     // false while the xref is still being read
+    int load_depth = 0;           // objects being loaded right now, one inside another
+    bool depth_limit_hit = false; // a load stopped at MAX_LOAD_DEPTH (not a real failure)
     std::unordered_map<int, std::vector<uint8_t>> object_streams; // decoded /ObjStm data
+    // Per object stream, its header read once (so finding each of N objects doesn't re-read
+    // N header pairs): the (number, offset) pairs in order, and number -> offset of its last
+    // pair.
+    struct ObjectStreamIndex
+    {
+        std::vector<std::pair<int64_t, int64_t>> pairs;
+        std::unordered_map<int64_t, int64_t> offsets;
+    };
+    std::unordered_map<int, ObjectStreamIndex> object_stream_offsets;
+    // Offsets of every "endstream" in data, found on first need, for streams whose /Length is
+    // wrong. Searching the file again for each such stream is quadratic.
+    std::vector<size_t> endstream_offsets;
+    bool endstream_offsets_ready = false;
+    // Sorted offsets of the objects in the xref, found on first need: a stream with no
+    // endstream ends at the next object rather than taking the rest of the file.
+    std::vector<size_t> object_offsets;
+    bool object_offsets_ready = false;
     std::vector<PdfPage> pages;
 };
 

@@ -19,6 +19,8 @@ constexpr int64_t FLAG_FORCE_BOLD = 1 << 18;
 constexpr int64_t BOLD_WEIGHT = 600;
 constexpr size_t MAX_CMAP_TOKENS = 1 << 20; // a ToUnicode CMap bigger than this is cut off
 constexpr uint32_t MAX_CMAP_RANGE = 1 << 16;
+// Codes are 2 bytes (only Identity CMaps are read), so no CID above this is ever looked up.
+constexpr int64_t MAX_CID = 0xFFFF;
 constexpr uint32_t SYMBOL_CMAP_BASES[] = { 0x0000, 0xF000, 0xF100, 0xF200 };
 
 // Windows fonts used in place of fonts that aren't embedded, by name prefix.
@@ -555,7 +557,8 @@ static void read_cid_widths(PdfDocument& document, const PdfObject& cid_font, Pd
         const PdfObject* next = pdf_resolve(document, &widths->items[i + 1]);
         if (next->type == PdfType::ARRAY)
         {
-            for (size_t j = 0; j < next->items.size(); j++)
+            size_t count = first < 0 || first > MAX_CID ? 0 : (size_t)(MAX_CID - first + 1);
+            for (size_t j = 0; j < next->items.size() && j < count; j++)
             {
                 double width = 0.0;
                 if (pdf_get_number(pdf_resolve(document, &next->items[j]), width))
@@ -571,10 +574,11 @@ static void read_cid_widths(PdfDocument& document, const PdfObject& cid_font, Pd
         double width = 0.0;
         if (i + 2 >= widths->items.size() || !pdf_get_int(next, last) ||
             !pdf_get_number(pdf_resolve(document, &widths->items[i + 2]), width) || last < first ||
-            last - first > 65535)
+            first < 0 || first > MAX_CID)
         {
             return;
         }
+        last = last < MAX_CID ? last : MAX_CID;
         for (int64_t cid = first; cid <= last; cid++)
         {
             font.cid_widths[(uint32_t)cid] = width * GLYPH_SPACE_SCALE;

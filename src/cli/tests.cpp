@@ -169,6 +169,7 @@ static void test_markup_resize(TestRun& run);
 static void test_snapshots(TestRun& run);
 static void test_images(TestRun& run);
 static void test_substitute_fonts(TestRun& run);
+static void test_hostile_files(TestRun& run);
 static bool pixel_near(const Bitmap& bitmap, int x, int y, int r, int g, int b);
 static bool sample_near(const JpegImage& image, int x, int y, int r, int g, int b);
 static void finish_test_pdf(TestPdf& pdf);
@@ -206,6 +207,7 @@ int tests_run()
     test_snapshots(run);
     test_images(run);
     test_substitute_fonts(run);
+    test_hostile_files(run);
     test_update(run, build_classic_pdf(), false, "update (xref table)");
     test_update(run, build_xref_stream_pdf(false), true, "update (xref stream)");
     test_update(run, build_xref_stream_pdf(true), false, "update (hybrid)");
@@ -1318,6 +1320,92 @@ static void test_substitute_fonts(TestRun& run)
           "substitute fonts: simple font's code found through /ToUnicode");
     check(run, count_ink(page, 10, 60, 45, 90) > 40,
           "substitute fonts: composite font without TrueType drawn through /ToUnicode");
+}
+
+// Files made to break things (found by fuzzing): each must load, render and stamp without
+// crashing or hanging.
+static void test_hostile_files(TestRun& run)
+{
+    // A trailer /Size near INT_MAX: new objects are numbered from the real object count, so
+    // the stamped file reads back.
+    std::string sized = build_page_pdf("", 0, "");
+    size_t size_at = sized.find("/Size ");
+    size_t size_end = sized.find(' ', size_at + 6);
+    sized.replace(size_at, size_end - size_at, "/Size 2147483647");
+    PdfDocument big_size;
+    big_size.data = to_bytes(sized);
+    check(run, pdf_document_load(big_size), "hostile: huge /Size loads");
+    Markup text;
+    text.kind = MarkupKind::TEXT;
+    text.text = "x";
+    text.width = 10.0;
+    text.height = 10.0;
+    std::vector<uint8_t> stamped;
+    PdfDocument reread;
+    bool wrote = markup_write(big_size, { text }, {}, time(nullptr), stamped);
+    reread.data = stamped;
+    std::vector<PdfAnnotation> annotations;
+    if (wrote && pdf_document_load(reread))
+    {
+        pdf_page_annotations(reread, 0, annotations);
+    }
+    check(run, wrote && annotations.size() == 1, "hostile: huge /Size stamps and reads back");
+
+    // A chain of 3000 dictionaries, each pointing at the next, copied by a snapshot: no stack
+    // overflow.
+    TestPdf chain;
+    pdf_begin(chain);
+    pdf_add_object(chain, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    pdf_add_object(chain, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    pdf_add_object(chain, 3,
+                   "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R "
+                   "/Resources << /Next 5 0 R >> >>");
+    pdf_add_stream(chain, 4, "", to_bytes("0 g 10 10 20 20 re f"));
+    const int links = 3000;
+    for (int number = 5; number < 5 + links; number++)
+    {
+        char body[64];
+        snprintf(body, sizeof(body), "<< /Next %d 0 R >>", number + 1);
+        pdf_add_object(chain, number, body);
+    }
+    pdf_add_object(chain, 5 + links, "<< >>");
+    finish_test_pdf(chain);
+    PdfDocument chained;
+    chained.data = to_bytes(chain.text);
+    std::vector<uint8_t> snapshot;
+    check(run,
+          pdf_document_load(chained) &&
+              snapshot_capture(chained, 0, 0.0, 0.0, 50.0, 50.0, snapshot),
+          "hostile: a long reference chain is copied without recursion");
+
+    // A CID font whose /W range overflows when its length is computed: loads at once.
+    TestPdf cid;
+    pdf_begin(cid);
+    pdf_add_object(cid, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    pdf_add_object(cid, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    pdf_add_object(cid, 3,
+                   "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R "
+                   "/Resources << /Font << /F1 5 0 R >> >> >>");
+    pdf_add_stream(cid, 4, "", to_bytes("BT /F1 12 Tf 10 10 Td <0001> Tj ET"));
+    pdf_add_object(cid, 5,
+                   "<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H "
+                   "/DescendantFonts [6 0 R] >>");
+    pdf_add_object(cid, 6,
+                   "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /X "
+                   "/W [-9223372036854775807 9223372036854775807 500] >>");
+    finish_test_pdf(cid);
+    PdfDocument cid_document;
+    cid_document.data = to_bytes(cid.text);
+    RenderCache cache;
+    Bitmap page;
+    clock_t start = clock();
+    bool loaded = pdf_document_load(cid_document);
+    if (loaded)
+    {
+        pdf_render_page(cid_document, cache, 0, 72.0, IntRect{ 0, 0, 100, 100 }, false, page);
+    }
+    double seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+    check(run, loaded && seconds < 30.0, "hostile: an overflowing /W range doesn't hang");
 }
 
 static bool sample_near(const JpegImage& image, int x, int y, int r, int g, int b)

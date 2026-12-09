@@ -171,7 +171,8 @@ end to end) and a soak mode.
       resolution; test options don't swallow the next option; lexer integer overflow
 - [x] Fonts drawn with a substitute find characters through /ToUnicode (Type 1 built-in
       encodings no longer draw symbols; CID fonts without TrueType are drawn, not dropped)
-- [ ] Fuzz findings (ASan agent)
+- [x] Fuzz findings (ASan agent): no memory-safety bugs in ~94k fuzz cases / 350k runs; 3 stack
+      overflows, 1 unreadable stamp, 10 hangs/memory bombs from crafted files, all fixed
 - [ ] Owner: look at images in real files (logos, scans)
 
 ## Small: tab names
@@ -394,3 +395,21 @@ Things learned while doing the tasks above.
   183 MB at 800% (page texture, markup textures, D3D).
 - Measuring: frame rates during the soak drop ~10x while the fuzz agent's six workers use the
   CPU; time things when nothing else runs.
+- Fuzzing (AddressSanitizer build of the CLI, ~2 h): random and structure-aware mutation of
+  seeds (xref tables/streams, object streams, predictors, TrueType/CID fonts, incremental
+  updates, the sample). No ASan report. Crafted files found: recursion through reference
+  chains (pdf_copy now uses a work list), /Length and object-stream chains (load depth 32), a
+  trailer /Size near INT_MAX (new objects numbered from the real xref size), composite glyph
+  bombs (1024 parts per outline), form fan-out (100k forms per render), clip masks and q
+  nesting (1024 saved states; masks replaced when unused), an overflowing CID /W range (CIDs
+  clamped to 0-0xFFFF), Flate bombs (256 MiB per stream and per page), streams without
+  endstream (offsets found once, never past the next object), quadratic object-stream headers
+  (cached), dashes counted per stroke. Still slow but bounded: 50 chained xref streams that are
+  each a Flate bomb (~28 s), thousands of page-size clips (~8 s), millions of tiny dashes (~5 s).
+- Fuzz-fix review: a form isn't drawn past the saved-state limit (its matrix and clip would
+  leak out); annotations get their own form budget, and running out is logged; a spent dash
+  budget drops the rest of the path instead of drawing it solid; the "stop at the next object"
+  rule only applies to streams without endstream; the endstream cache is cleared on reload;
+  objects that fail only because of the depth limit aren't marked failed; duplicate entries in
+  an object stream header keep the first; annotations save the page state on the stack (its
+  clip mask could be freed while an annotation was drawn).

@@ -42,6 +42,12 @@ constexpr Abbreviation INLINE_KEYS[] = {
     { "F", "Filter" },      { "IM", "ImageMask" }, { "I", "Interpolate" },
     { "L", "Length" },
 };
+// Limits that stop crafted content from taking unbounded time or memory.
+constexpr int MAX_FORMS_DRAWN = 100000;   // form XObjects drawn in one render (a form drawing
+                                          // another ten times, sixteen deep, is 10^16 draws)
+constexpr size_t MAX_SAVED_STATES = 1024; // q nesting; deeper q/Q pairs are ignored
+constexpr size_t MAX_DASH_ENTRIES = 1024; // a longer dash array is ignored
+constexpr size_t MAX_CONTENT_BYTES = (size_t)256 * 1024 * 1024; // a page's content streams
 
 enum class ColorSpaceKind
 {
@@ -110,6 +116,9 @@ struct Renderer
     std::vector<ClipMask> masks;
     size_t stack_floor = 0;                   // a form's content can't pop states below this
     std::vector<const PdfObject*> open_forms; // forms being drawn, to stop loops
+    int forms_drawn = 0;
+    bool warned_forms = false;
+    size_t ignored_saves = 0; // q operators past MAX_SAVED_STATES, each undone by one Q
     bool warned_images = false;
     bool warned_shadings = false;
     bool warned_patterns = false;
@@ -493,6 +502,11 @@ static void read_contents(PdfDocument& document, const PdfObject& page_object,
             !pdf_document_decode_stream(document, *stream, decoded))
         {
             continue;
+        }
+        if (content.size() + decoded.size() >= MAX_CONTENT_BYTES)
+        {
+            log_warning("page content is over %zu bytes; ignoring the rest", MAX_CONTENT_BYTES);
+            return;
         }
         content.insert(content.end(), decoded.begin(), decoded.end());
         content.push_back('\n');
@@ -1098,6 +1112,20 @@ static void apply_clip(Renderer& renderer)
     raster_clip_mask(renderer.bitmap->width, renderer.bitmap->height, polygons, renderer.clip_rule,
                      current_clip(renderer), mask.data, mask.rect);
     state.clip_rect = rect_intersect(state.clip_rect, mask.rect);
+
+    // Masks are only added, so the current one is the newest. If no saved state uses it, the
+    // new mask (already intersected with it) takes its place: a run of clips without q/Q
+    // keeps one mask, not one per clip.
+    bool shared = state.clip_mask < 0 || state.clip_mask != (int)renderer.masks.size() - 1;
+    for (const GraphicsState& saved : renderer.stack)
+    {
+        shared = shared || saved.clip_mask == state.clip_mask;
+    }
+    if (!shared)
+    {
+        renderer.masks.back() = std::move(mask);
+        return;
+    }
     renderer.masks.push_back(std::move(mask));
     state.clip_mask = (int)renderer.masks.size() - 1;
 }
@@ -1105,7 +1133,8 @@ static void apply_clip(Renderer& renderer)
 // §8.4.3.6: [array] phase d.
 static void set_dash(Renderer& renderer, const std::vector<PdfObject>& operands)
 {
-    if (operands.size() < 2 || operands[0].type != PdfType::ARRAY)
+    if (operands.size() < 2 || operands[0].type != PdfType::ARRAY ||
+        operands[0].items.size() > MAX_DASH_ENTRIES)
     {
         return;
     }
@@ -1558,12 +1587,25 @@ static void draw_xobject(Renderer& renderer, const PdfObject& resources, const s
 // with its own resources (or its parent's).
 static void draw_form(Renderer& renderer, const PdfObject& form, const PdfObject& parent_resources)
 {
+    // A form needs a saved state of its own to return to; past the saved-state limit (only
+    // crafted content gets there) it isn't drawn rather than leaking its matrix and clip.
     if ((int)renderer.open_forms.size() >= MAX_FORM_DEPTH ||
+        renderer.stack.size() >= MAX_SAVED_STATES ||
         std::find(renderer.open_forms.begin(), renderer.open_forms.end(), &form) !=
             renderer.open_forms.end())
     {
         return;
     }
+    if (renderer.forms_drawn >= MAX_FORMS_DRAWN)
+    {
+        if (!renderer.warned_forms)
+        {
+            log_warning("more than %d forms on one page; the rest aren't drawn", MAX_FORMS_DRAWN);
+            renderer.warned_forms = true;
+        }
+        return;
+    }
+    renderer.forms_drawn++;
 
     PdfDocument& document = *renderer.document;
     std::vector<uint8_t> content;
@@ -1604,12 +1646,15 @@ static void draw_form(Renderer& renderer, const PdfObject& form, const PdfObject
     Matrix saved_text = renderer.text_matrix;
     Matrix saved_line = renderer.line_matrix;
     size_t saved_floor = renderer.stack_floor;
+    size_t saved_ignored = renderer.ignored_saves;
     renderer.stack_floor = renderer.stack.size();
+    renderer.ignored_saves = 0;
     GraphicsState form_state = renderer.state;
     run_content(renderer, content, used_resources);
     renderer.stack.resize(renderer.stack_floor);
     renderer.state = form_state;
     renderer.stack_floor = saved_floor;
+    renderer.ignored_saves = saved_ignored;
     renderer.text_matrix = saved_text;
     renderer.line_matrix = saved_line;
 
@@ -2117,6 +2162,9 @@ static void draw_annotations(Renderer& renderer, const PdfPage& page, const Matr
         return;
     }
 
+    // Annotations (our own stamps among them) get a form budget of their own, whatever the
+    // page content used.
+    renderer.forms_drawn = 0;
     for (const PdfObject& item : annotations->items)
     {
         const PdfObject* annotation = pdf_resolve(document, &item);
@@ -2205,15 +2253,20 @@ static void draw_annotation(Renderer& renderer, const PdfObject& annotation_obje
         fit.e = rect[0] - min_x * fit.a;
         fit.f = rect[1] - min_y * fit.d;
 
-        // Each annotation starts from a fresh graphics state.
-        GraphicsState saved = renderer.state;
+        // Each annotation starts from a fresh graphics state. The page's state is saved on the
+        // stack, so the clip mask it uses can't be freed while the annotation is drawn.
+        push_state(renderer);
+        size_t saved_floor = renderer.stack_floor;
+        renderer.stack_floor = renderer.stack.size();
         renderer.state = GraphicsState{};
         renderer.state.ctm = matrix_multiply(fit, page_matrix);
         renderer.state.clip_rect =
             IntRect{ 0, 0, renderer.bitmap->width, renderer.bitmap->height };
         PdfObject empty_resources = pdf_make_dictionary();
         draw_form(renderer, *normal, empty_resources);
-        renderer.state = saved;
+        renderer.stack.resize(renderer.stack_floor);
+        renderer.stack_floor = saved_floor;
+        pop_state(renderer);
     }
 }
 
@@ -2250,6 +2303,11 @@ static bool read_rect(PdfDocument& document, const PdfObject* object, double rec
 
 static void push_state(Renderer& renderer)
 {
+    if (renderer.stack.size() >= MAX_SAVED_STATES)
+    {
+        renderer.ignored_saves++;
+        return;
+    }
     renderer.stack.push_back(renderer.state);
 }
 
@@ -2257,6 +2315,11 @@ static void push_state(Renderer& renderer)
 // that no state uses any more are freed (masks are only added, so they are the newest ones).
 static void pop_state(Renderer& renderer)
 {
+    if (renderer.ignored_saves > 0)
+    {
+        renderer.ignored_saves--;
+        return;
+    }
     if (renderer.stack.size() <= renderer.stack_floor)
     {
         return;

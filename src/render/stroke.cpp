@@ -8,7 +8,7 @@ constexpr int MIN_CIRCLE_SEGMENTS = 8;
 constexpr int MAX_CIRCLE_SEGMENTS = 128;
 constexpr int MAX_DASHES = 100000;
 
-static void apply_dashes(const FlatPath& line, const StrokeStyle& style,
+static void apply_dashes(const FlatPath& line, const StrokeStyle& style, int& dash_count,
                          std::vector<FlatPath>& pieces);
 static void stroke_one(const FlatPath& line, const StrokeStyle& style, double tolerance,
                        std::vector<FlatPath>& polygons);
@@ -32,8 +32,13 @@ void stroke_polylines(const std::vector<FlatPath>& lines, const StrokeStyle& sty
         return;
     }
 
+    int dash_count = 0; // shared by all subpaths, so many subpaths can't multiply MAX_DASHES
     for (const FlatPath& line : lines)
     {
+        if (dash_count >= MAX_DASHES)
+        {
+            break; // the budget is spent: the rest isn't drawn, rather than drawn solid
+        }
         if (style.dashes.empty())
         {
             stroke_one(line, style, tolerance, polygons);
@@ -41,7 +46,7 @@ void stroke_polylines(const std::vector<FlatPath>& lines, const StrokeStyle& sty
         }
 
         std::vector<FlatPath> pieces;
-        apply_dashes(line, style, pieces);
+        apply_dashes(line, style, dash_count, pieces);
         for (const FlatPath& piece : pieces)
         {
             stroke_one(piece, style, tolerance, polygons);
@@ -51,7 +56,7 @@ void stroke_polylines(const std::vector<FlatPath>& lines, const StrokeStyle& sty
 
 // §8.4.3.6: walk along the line, switching between drawn and skipped lengths. The pattern
 // restarts at every subpath.
-static void apply_dashes(const FlatPath& line, const StrokeStyle& style,
+static void apply_dashes(const FlatPath& line, const StrokeStyle& style, int& dash_count,
                          std::vector<FlatPath>& pieces)
 {
     // An odd-length array repeats to make on/off pairs: [3] means 3 on, 3 off.
@@ -103,9 +108,12 @@ static void apply_dashes(const FlatPath& line, const StrokeStyle& style,
         current.points.push_back(points.front());
     }
 
-    int dash_count = 0;
     for (size_t i = 0; i + 1 < points.size(); i++)
     {
+        if (dash_count >= MAX_DASHES)
+        {
+            return; // out of budget: the rest of the line is dropped, not drawn solid
+        }
         Point from = points[i];
         Point to = points[i + 1];
         double length = distance(from, to);

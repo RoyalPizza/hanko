@@ -3,11 +3,28 @@
 // Object types that are never copied: following them would copy the whole document.
 constexpr const char* NOT_COPIED_TYPES[] = { "Catalog", "Pages", "Page" };
 
+static PdfObject copy_direct(PdfDocument& source, const PdfObject& object, PdfCopy& copy,
+                             PdfUpdate& update);
 static PdfObject copy_reference(PdfDocument& source, const PdfObject& reference, PdfCopy& copy,
                                 PdfUpdate& update);
 
 PdfObject pdf_copy_object(PdfDocument& source, const PdfObject& object, PdfCopy& copy,
                           PdfUpdate& update)
+{
+    PdfObject copied = copy_direct(source, object, copy, update);
+    while (!copy.pending.empty())
+    {
+        auto [number, index] = copy.pending.back();
+        copy.pending.pop_back();
+        const PdfObject* target = pdf_document_get(source, number);
+        update.objects[index].object = copy_direct(source, *target, copy, update);
+    }
+    return copied;
+}
+
+// Recurses only into direct arrays and dictionaries, whose depth the parser limits.
+static PdfObject copy_direct(PdfDocument& source, const PdfObject& object, PdfCopy& copy,
+                             PdfUpdate& update)
 {
     switch (object.type)
     {
@@ -22,7 +39,7 @@ PdfObject pdf_copy_object(PdfDocument& source, const PdfObject& object, PdfCopy&
             PdfObject copied = object;
             for (PdfObject& item : copied.items)
             {
-                item = pdf_copy_object(source, item, copy, update);
+                item = copy_direct(source, item, copy, update);
             }
             return copied;
         }
@@ -39,7 +56,7 @@ PdfObject pdf_copy_object(PdfDocument& source, const PdfObject& object, PdfCopy&
 }
 
 // The copy's number is taken before the object is copied, so references back to it (cycles)
-// find it.
+// find it. The object itself is copied later, from copy.pending.
 static PdfObject copy_reference(PdfDocument& source, const PdfObject& reference, PdfCopy& copy,
                                 PdfUpdate& update)
 {
@@ -63,9 +80,7 @@ static PdfObject copy_reference(PdfDocument& source, const PdfObject& reference,
     }
 
     int number = pdf_update_add(update, pdf_make_null());
-    size_t index = update.objects.size() - 1;
     copy.numbers[reference.reference_number] = number;
-    PdfObject copied = pdf_copy_object(source, *target, copy, update);
-    update.objects[index].object = copied;
+    copy.pending.push_back({ reference.reference_number, update.objects.size() - 1 });
     return pdf_make_reference(number, 0);
 }
