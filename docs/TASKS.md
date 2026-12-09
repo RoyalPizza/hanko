@@ -154,6 +154,26 @@ next. Milestones are described in `design.md`.
 - [x] Maximized; screenshots; hit tests checked on the live window
 - [ ] Owner: try dragging, snapping, maximize hover (snap layouts), double-click, Alt+Space
 
+## Stress test round (owner, 2026-12-08)
+
+The owner asked for a few hours of testing everything: stability, leaks, performance, common
+PDF features. Done with three agents (real-world corpus, fuzzing with AddressSanitizer, GUI
+end to end) and a soak mode.
+
+- [x] GUI `--test-soak seconds`: zoom, scroll, place/delete, reopen in a loop; memory and
+      handles watched from outside
+- [x] Images (§8.9): XObjects and inline images, colour spaces, /Decode, image masks, soft
+      masks, explicit and colour-key masks; drawn through the CTM, averaged down when shrunk
+- [x] JPEG decoder (DCTDecode): baseline, extended, progressive; restart markers; chroma
+      upsampling
+- [x] Filters: ASCIIHex, ASCII85, LZW (with predictors), RunLength
+- [x] GUI agent fixes: non-finite coordinates refused; very big markups drawn at a reduced
+      resolution; test options don't swallow the next option; lexer integer overflow
+- [x] Fonts drawn with a substitute find characters through /ToUnicode (Type 1 built-in
+      encodings no longer draw symbols; CID fonts without TrueType are drawn, not dropped)
+- [ ] Fuzz findings (ASan agent)
+- [ ] Owner: look at images in real files (logos, scans)
+
 ## Small: tab names
 
 - [x] Shorten long tab names so more tabs fit; full file name in a
@@ -342,3 +362,23 @@ Things learned while doing the tasks above.
   a 1 px gap for an auto-hide taskbar when maximized; a minimum window size (menus + buttons);
   the Properties window keeps the mouse where it overlaps the row; layout rescaled on a DPI
   change until the next frame; the close button's hover isn't clipped.
+- Stress round: soak 180 s / 13,899 frames: private memory flat at 280-310 MB, handles 277-279,
+  GDI 16 / USER 17 throughout. At rest: 59 MB with no file, 85 MB at 100%, 200 MB at 800%.
+- Stress round: corpus of 133 PDFs (pdf.js and pypdf test files, IRS forms, arXiv, checklists
+  from Excel/Word/LibreOffice, a NASA scan): no crash or hang; stamp and snapshot keep the
+  original bytes everywhere; pypdf strict mode opens every stamped output. Left: Type 1 / CFF
+  font programs (substituted), CID-keyed CFF text, Type 3 fonts, patterns and shadings, CCITT,
+  JBIG2 and JPX images, form fields without appearances.
+- Stress round: GUI agent ran 183 scenarios (447 runs); all key and position checks pass.
+- JPEG: checked against Pillow's decoder: 55-67 dB PSNR for 4:2:0/4:2:2/4:4:4, grey, CMYK,
+  restart markers, progressive. Chroma is interpolated (bilinear) like libjpeg; nearest gave
+  ~30 dB.
+- Images: an image is decoded once per RenderCache (XObjects; image masks aren't cached because
+  they take the fill colour). Each device pixel takes the sample under its centre; an image more
+  than twice the size it is drawn at is box-averaged first.
+- Stress round review fixes: image sizes checked per side before multiplying (2^32 x 2^32
+  wrapped to 0); the image cache has a 512 MB budget (cleared when full) and an image with a
+  named colour space is decoded again under other resources; inline images with too many keys
+  are skipped; inline /DCT gets its default 8 bits; colour keys on 16-bit images compare the
+  full sample; far-away image corners are clamped before int conversion; --test-soak checks its
+  number and only deletes what it placed.

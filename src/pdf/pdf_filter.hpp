@@ -6,8 +6,9 @@
 #include <string_view>
 #include <vector>
 
-// Stream filters, ISO 32000-1 §7.4. Only what the sample files need: FlateDecode with
-// predictors. Other filters report "unsupported" so we notice when a file needs one.
+// Stream filters, ISO 32000-1 §7.4: FlateDecode and LZWDecode with predictors, ASCIIHexDecode,
+// ASCII85Decode, RunLengthDecode, and DCTDecode (JPEG) for images. Others (CCITT, JBIG2, JPX,
+// Crypt) report "unsupported" so we notice when a file needs one.
 
 enum class PdfFilterResult
 {

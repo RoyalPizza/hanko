@@ -16,10 +16,23 @@
 
 // Things kept between renders of the same document, so fonts are only loaded once. Belongs
 // to one PdfDocument; clear it when the document changes.
+// An image decoded to 8-bit RGBA (straight alpha, row 0 at the top), ready to draw.
+struct RenderImage
+{
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> pixels;
+    const PdfObject* resources = nullptr; // where a named colour space was found, if any
+};
+
 struct RenderCache
 {
     FontFiles font_files;
     std::unordered_map<const PdfObject*, PdfFont> fonts;
+    // Image XObjects by object (image masks aren't kept: they take the current fill colour).
+    // An entry with no pixels is an image that couldn't be decoded.
+    std::unordered_map<const PdfObject*, RenderImage> images;
+    size_t image_bytes = 0; // pixels held in images; past a budget the cache starts again
 };
 
 // A visible annotation on a page. number is 0 for annotations written directly into /Annots

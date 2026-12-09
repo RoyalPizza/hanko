@@ -45,7 +45,11 @@ constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 10;
 constexpr const char* LOG_FILE_NAME = "hanko.log";
-constexpr int SCREENSHOT_FRAMES = 5;         // frames drawn before a --screenshot is taken
+constexpr int SCREENSHOT_FRAMES = 5;    // frames drawn before a --screenshot is taken
+constexpr int SOAK_ZOOM_FRAMES = 7;     // --test-soak: a new zoom every so many frames
+constexpr int SOAK_STAMP_FRAMES = 20;   // a stamp placed, then deleted half way
+constexpr int SOAK_REOPEN_FRAMES = 300; // the file closed and opened again
+constexpr double MAX_SOAK_SECONDS = 7.0 * 24.0 * 3600.0;
 constexpr float WINDOW_BUTTON_WIDTH = 46.0f; // like Windows' caption buttons, at 100%
 constexpr float TOP_RESIZE_BAND = 4.0f;      // pixels at the top that resize, at 100%
 constexpr float MIN_WINDOW_HEIGHT = 300.0f;  // at 100%
@@ -106,6 +110,10 @@ struct Gui
     float new_dpi_scale = 0.0f;  // set by WM_DPICHANGED, applied before the next frame
     std::string screenshot_path; // --screenshot: save the window after a few frames, then quit
     int frames_drawn = 0;
+    // --test-soak seconds: keep zooming, scrolling, placing and deleting markups and reopening
+    // the file until then, so memory and handles can be watched from outside.
+    ULONGLONG soak_end = 0;
+    int soak_frame = 0;
 
     // The title row (the menu bar, drawn where the title bar was), in client pixels as of the
     // last frame, for WM_NCHITTEST: the icon, the end of the menus, the window buttons.
@@ -153,6 +161,8 @@ static void show_error(const std::string& message);
 static void open_file_dialog();
 static bool save_file_dialog(std::string& path);
 static void read_command_line();
+static bool values_follow(LPWSTR* arguments, int count, int i, int values);
+static void soak_step();
 static void save_screenshot();
 static void set_window_icons(UINT dpi);
 
@@ -204,7 +214,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     {
         // Nothing has happened for a few frames and nothing is waiting to render: sleep until
         // the next message instead of redrawing the same picture.
-        if (gui.idle_frames >= IDLE_FRAMES_BEFORE_WAIT && gui.screenshot_path.empty())
+        if (gui.idle_frames >= IDLE_FRAMES_BEFORE_WAIT && gui.screenshot_path.empty() &&
+            gui.soak_end == 0)
         {
             WaitMessage();
             gui.idle_frames = 0;
@@ -254,6 +265,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
             gui.new_dpi_scale = 0.0f;
         }
 
+        soak_step();
         run_frame();
         gui.idle_frames = any_busy() ? 0 : gui.idle_frames + 1;
     }
@@ -1497,7 +1509,7 @@ static bool save_file_dialog(std::string& path)
 // [--test-move dx dy] [--test-delete] [--test-text x y text] [--test-date x y]
 // [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-snapshot x y width height px py]
 // [--test-resize handle dx dy]
-// [--test-save-stamp] [--save-as out.pdf]
+// [--test-save-stamp] [--save-as out.pdf] [--test-soak seconds]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a person.
 static void read_command_line()
 {
@@ -1530,7 +1542,7 @@ static void read_command_line()
         {
             continue;
         }
-        if (argument == "--page" && i + 1 < count)
+        if (argument == "--page" && values_follow(arguments, count, i, 1))
         {
             std::string number;
             utf8_from_wide(arguments[i + 1], number);
@@ -1538,7 +1550,7 @@ static void read_command_line()
             i++;
             continue;
         }
-        if (argument == "--test-move" && i + 2 < count)
+        if (argument == "--test-move" && values_follow(arguments, count, i, 2))
         {
             std::string x;
             std::string y;
@@ -1549,7 +1561,7 @@ static void read_command_line()
             i += 2;
             continue;
         }
-        if (argument == "--test-resize" && i + 3 < count)
+        if (argument == "--test-resize" && values_follow(arguments, count, i, 3))
         {
             resize_handle = Handle::NONE;
             std::string name;
@@ -1574,6 +1586,22 @@ static void read_command_line()
             i += 3;
             continue;
         }
+        if (argument == "--test-soak" && values_follow(arguments, count, i, 1))
+        {
+            std::string seconds;
+            utf8_from_wide(arguments[i + 1], seconds);
+            double value = atof(seconds.c_str());
+            if (std::isfinite(value) && value > 0.0 && value < MAX_SOAK_SECONDS)
+            {
+                gui.soak_end = GetTickCount64() + (ULONGLONG)(value * 1000.0);
+            }
+            else
+            {
+                log_warning("--test-soak needs a number of seconds, not %s", seconds.c_str());
+            }
+            i++;
+            continue;
+        }
         if (argument == "--test-delete")
         {
             delete_selected = true;
@@ -1591,7 +1619,7 @@ static void read_command_line()
                      : argument == "--test-stamp"    ? 3
                      : argument == "--test-snapshot" ? 6
                                                      : -1;
-        if (values > 0 && i + values < count)
+        if (values > 0 && values_follow(arguments, count, i, values))
         {
             std::vector<std::string> place = { argument };
             for (int k = 1; k <= values; k++)
@@ -1604,7 +1632,7 @@ static void read_command_line()
             i += values;
             continue;
         }
-        if (argument == "--save-as" && i + 1 < count)
+        if (argument == "--save-as" && values_follow(arguments, count, i, 1))
         {
             utf8_from_wide(arguments[i + 1], save_as);
             i++;
@@ -1615,7 +1643,7 @@ static void read_command_line()
             allow_editing = true;
             continue;
         }
-        if (argument == "--select" && i + 1 < count)
+        if (argument == "--select" && values_follow(arguments, count, i, 1))
         {
             std::string number;
             utf8_from_wide(arguments[i + 1], number);
@@ -1623,7 +1651,7 @@ static void read_command_line()
             i++;
             continue;
         }
-        if (argument == "--zoom" && i + 1 < count)
+        if (argument == "--zoom" && values_follow(arguments, count, i, 1))
         {
             std::string percent;
             utf8_from_wide(arguments[i + 1], percent);
@@ -1631,10 +1659,15 @@ static void read_command_line()
             i++;
             continue;
         }
-        if (argument == "--screenshot" && i + 1 < count)
+        if (argument == "--screenshot" && values_follow(arguments, count, i, 1))
         {
             utf8_from_wide(arguments[i + 1], gui.screenshot_path);
             i++;
+            continue;
+        }
+        if (argument.rfind("--", 0) == 0)
+        {
+            log_warning("unknown option or missing value: %s", argument.c_str());
             continue;
         }
         file = argument;
@@ -1748,6 +1781,85 @@ static void read_command_line()
     if (!save_as.empty() && !editor_save(*tab, save_as))
     {
         log_error("test: can't save to %s", save_as.c_str());
+    }
+}
+
+// True if the option at i is followed by values arguments that aren't options themselves
+// ("--zoom --screenshot x" must not take "--screenshot" as the zoom). Negative numbers are
+// values: options start with two dashes.
+static bool values_follow(LPWSTR* arguments, int count, int i, int values)
+{
+    if (i + values >= count)
+    {
+        return false;
+    }
+    for (int j = 1; j <= values; j++)
+    {
+        const wchar_t* value = arguments[i + j];
+        if (value[0] == L'-' && value[1] == L'-')
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// One step of --test-soak, before each frame: a zoom every few frames (cycling 10% to 800%),
+// a scroll, a stamp placed and later deleted, and the file closed and opened again now and
+// then. Quits (discarding changes) when the time is up.
+static void soak_step()
+{
+    if (gui.soak_end == 0)
+    {
+        return;
+    }
+    if (GetTickCount64() >= gui.soak_end)
+    {
+        gui.soak_end = 0;
+        log_info("soak: done after %d frames", gui.soak_frame);
+        gui.quit_confirmed = true;
+        PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+        return;
+    }
+    DocumentTab* tab = active_tab();
+    if (tab == nullptr || !tab->viewer.open)
+    {
+        return;
+    }
+    int frame = gui.soak_frame++;
+    const double zooms[] = { 0.1, 0.5, 1.0, 2.0, 4.0, 8.0, 1.5, 0.25 };
+    if (frame % SOAK_ZOOM_FRAMES == 0)
+    {
+        tab->viewer.zoom_request = ZoomRequest::EXACT;
+        tab->viewer.zoom_target =
+            zooms[(size_t)(frame / SOAK_ZOOM_FRAMES) % (sizeof(zooms) / sizeof(zooms[0]))];
+    }
+    else
+    {
+        tab->viewer.scroll_request = true;
+        tab->viewer.requested_scroll_x = (float)((frame * 37) % 2000);
+        tab->viewer.requested_scroll_y = (float)((frame * 53) % 3000);
+    }
+    if (frame % SOAK_STAMP_FRAMES == 0)
+    {
+        editor_place_stamp(*tab, gui.tools, frame / SOAK_STAMP_FRAMES % 2, 0,
+                           (double)(50 + frame % 400), (double)(50 + frame % 300));
+    }
+    // Delete what the soak placed: only when everything selected is new.
+    bool only_new = true;
+    for (const EditorMarkup& markup : tab->markups)
+    {
+        only_new = only_new && (!markup.selected || markup.is_new);
+    }
+    if (frame % SOAK_STAMP_FRAMES == SOAK_STAMP_FRAMES / 2 && only_new)
+    {
+        editor_delete_selected(*tab);
+    }
+    if (frame % SOAK_REOPEN_FRAMES == SOAK_REOPEN_FRAMES - 1)
+    {
+        std::string path = tab->viewer.path;
+        close_tab(gui.active);
+        open_file(path);
     }
 }
 

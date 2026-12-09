@@ -29,6 +29,7 @@ constexpr const char* TEXT_FONT_RESOURCE = "Helv";
 constexpr int DRAW_MARGIN = 2;         // pixels around a drawn markup for anti-aliasing
 constexpr double DRAW_TOLERANCE = 0.2; // pixels
 constexpr int64_t MAX_DRAW_PIXELS = 64LL * 1024 * 1024;
+constexpr double MAX_COORDINATE = 1.0e7; // points; far beyond any page (PDF's limit is 14400)
 
 static std::string win_ansi_bytes(const std::string& utf8);
 static void read_default_appearance(const std::string& text, Markup& markup);
@@ -48,6 +49,9 @@ static void build_strokes(const Markup& markup, const Matrix& to_page, PdfUpdate
 static bool build_snapshot(const Markup& markup, const PdfPage& page, const Matrix& to_page,
                            PdfUpdate& update, PdfObject& annotation);
 static void rotation_matrix(const PdfPage& page, double matrix[6]);
+static bool markup_numbers_ok(const Markup& markup);
+static bool change_numbers_ok(const MarkupChange& change);
+static bool number_ok(double value);
 static void draw_snapshot(const Markup& markup, int x, int y, int width, int height,
                           Bitmap& bitmap);
 static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
@@ -439,6 +443,12 @@ bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
     }
     for (const MarkupChange& change : changes)
     {
+        if (!change_numbers_ok(change))
+        {
+            log_error("can't change markup object %d: its position isn't a usable number",
+                      change.number);
+            return false;
+        }
         if (change.page_index >= document.pages.size() || change.number <= 0)
         {
             log_error("can't change markup object %d: not a numbered markup on a page",
@@ -462,6 +472,11 @@ bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
     for (size_t i = 0; i < markups.size(); i++)
     {
         const Markup& markup = markups[i];
+        if (!markup_numbers_ok(markup))
+        {
+            log_error("a markup's position or size isn't a usable number; nothing written");
+            return false;
+        }
         if (markup.page_index >= document.pages.size())
         {
             log_error("markup on page %zu, but the document has %zu pages", markup.page_index + 1,
@@ -1015,4 +1030,32 @@ static void draw_snapshot(const Markup& markup, int x, int y, int width, int hei
                   drawn.pixels.begin() + (ptrdiff_t)(from + (size_t)drawn.width * 4),
                   bitmap.pixels.begin() + (ptrdiff_t)to);
     }
+}
+
+// Positions, sizes and points must be finite and within reach of any page: NaN or infinity
+// (or 1e300) would be written into the file as nonsense numbers.
+static bool number_ok(double value)
+{
+    return std::isfinite(value) && std::fabs(value) <= MAX_COORDINATE;
+}
+
+static bool markup_numbers_ok(const Markup& markup)
+{
+    bool ok = number_ok(markup.x) && number_ok(markup.y) && number_ok(markup.width) &&
+              number_ok(markup.height) && number_ok(markup.font_size) &&
+              number_ok(markup.line_width);
+    for (const std::vector<Point>& stroke : markup.strokes)
+    {
+        for (const Point& p : stroke)
+        {
+            ok = ok && number_ok(p.x) && number_ok(p.y);
+        }
+    }
+    return ok;
+}
+
+static bool change_numbers_ok(const MarkupChange& change)
+{
+    return number_ok(change.move_x) && number_ok(change.move_y) && number_ok(change.box_x) &&
+           number_ok(change.box_y) && number_ok(change.scale_x) && number_ok(change.scale_y);
 }

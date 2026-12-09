@@ -44,6 +44,13 @@ struct Clip
 void raster_fill(Bitmap& bitmap, const std::vector<FlatPath>& polygons, FillRule rule, Color color,
                  double alpha, const Clip& clip);
 
+// Draws an RGBA image (straight alpha, row 0 at the top) onto the unit square that m maps to
+// device pixels: image space, ISO 32000-1 §8.9.4, where (0, 0) is the image's bottom-left
+// corner. Each pixel takes the image sample under its centre; an image much bigger than the
+// area it covers is first averaged down, so it doesn't sparkle. alpha is multiplied in.
+void raster_image(Bitmap& bitmap, const uint8_t* pixels, int width, int height, const Matrix& m,
+                  double alpha, const Clip& clip);
+
 // Makes a new mask of the polygons' coverage intersected with clip, covering only rect: the part
 // of clip.rect (and of the width x height bitmap) the polygons touch.
 void raster_clip_mask(int width, int height, const std::vector<FlatPath>& polygons, FillRule rule,

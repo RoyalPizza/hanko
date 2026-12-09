@@ -38,7 +38,10 @@ constexpr unsigned char UTF8_CONTINUATION = 0x80;
 constexpr float HANDLE_SIZE = 7.0f;       // pixels, at 100% display scale
 constexpr float HANDLE_HIT_MARGIN = 2.0f; // pixels around a handle that still count as on it
 constexpr ImU32 HANDLE_FILL = IM_COL32(255, 255, 255, 255);
-constexpr double MIN_SNAPSHOT_SIZE = 4.0; // display points, each side
+constexpr double MAX_PLACE_COORDINATE = 1.0e6; // display points
+constexpr double MAX_MARKUP_TEXTURE_PIXELS = 16.0 * 1024 * 1024;
+constexpr double MAX_MARKUP_TEXTURE_SIDE = 8192.0; // D3D11 allows 16384; half keeps memory sane
+constexpr double MIN_SNAPSHOT_SIZE = 4.0;          // display points, each side
 constexpr double MIN_RESIZE_SIZE = 4.0;   // display points: a box isn't resized smaller than this
 constexpr float SMALL_BOX_HANDLES = 4.0f; // a box smaller than this many handle reaches is small
 
@@ -92,6 +95,7 @@ static bool any_selected_editable(const DocumentTab& tab);
 static std::string text_value(PdfDocument& document, const PdfObject& object, const char* key);
 static std::string file_name(const std::string& path);
 static std::string shorten_name(const std::string& name);
+static bool usable_point(double x, double y);
 
 bool editor_open(DocumentTab& tab, const std::string& path)
 {
@@ -535,6 +539,25 @@ static void update_markup_texture(DocumentTab& tab, EditorMarkup& markup, Tools&
     }
     renders_left--;
 
+    // A markup bigger than a texture may be (or than is worth the memory) is rendered at a
+    // lower resolution and drawn stretched.
+    double render_dpi = dpi;
+    double pixels_per_point = dpi / DISPLAY_DPI;
+    double pixels = markup.width * markup.scale_x * pixels_per_point * markup.height *
+                    markup.scale_y * pixels_per_point;
+    double side = std::fmax(markup.width * markup.scale_x, markup.height * markup.scale_y) *
+                  pixels_per_point;
+    double reduce = 1.0;
+    if (pixels > MAX_MARKUP_TEXTURE_PIXELS)
+    {
+        reduce = std::sqrt(MAX_MARKUP_TEXTURE_PIXELS / pixels);
+    }
+    if (side * reduce > MAX_MARKUP_TEXTURE_SIDE)
+    {
+        reduce = MAX_MARKUP_TEXTURE_SIDE / side;
+    }
+    render_dpi *= reduce;
+
     Bitmap bitmap;
     IntRect area;
     if (markup.is_new)
@@ -549,14 +572,15 @@ static void update_markup_texture(DocumentTab& tab, EditorMarkup& markup, Tools&
         Markup local = markup.markup;
         local.x = 0.0;
         local.y = 0.0;
-        markup_draw(local, tools.font, viewer_pixels_per_point(viewer), bitmap, area);
+        markup_draw(local, tools.font, render_dpi / DISPLAY_DPI, bitmap, area);
     }
     else
     {
         pdf_render_annotation(viewer.document, viewer.cache, markup.page_index, *markup.object,
-                              dpi, bitmap, area);
+                              render_dpi, bitmap, area);
     }
     markup.texture_dpi = dpi;
+    markup.texture_render_dpi = render_dpi;
     markup.texture_area = area;
     markup.texture_failed = bitmap.width == 0 || !texture_create(device, bitmap, markup.texture);
     if (markup.texture_failed)
@@ -1173,7 +1197,7 @@ static void draw_markups(DocumentTab& tab, Tools& tools, ID3D11Device* device, i
             viewer_page_corner(viewer, markup.page_index, corner_x, corner_y);
             // A texture from an older zoom is scaled until it is rendered again. New markups
             // are drawn at their own origin, so their box position is added.
-            float factor = (float)(viewer_render_dpi(viewer) / markup.texture_dpi);
+            float factor = (float)(viewer_render_dpi(viewer) / markup.texture_render_dpi);
             float offset_x = (float)markup.move_x * scale;
             float offset_y = (float)markup.move_y * scale;
             if (markup.is_new)
@@ -1628,6 +1652,11 @@ static bool selection_as_markups(DocumentTab& tab, const PdfFont& font,
 void editor_place_text(DocumentTab& tab, Tools& tools, size_t page, double x, double y,
                        const std::string& text, const char* subject)
 {
+    if (!usable_point(x, y))
+    {
+        return;
+    }
+
     if (text.empty() || !tools.font_loaded || page >= tab.viewer.document.pages.size())
     {
         return;
@@ -1649,6 +1678,11 @@ void editor_place_date(DocumentTab& tab, Tools& tools, size_t page, double x, do
 void editor_place_line(DocumentTab& tab, Tools& tools, size_t page, double x0, double y0,
                        double x1, double y1)
 {
+    if (!usable_point(x0, y0) || !usable_point(x1, y1))
+    {
+        return;
+    }
+
     if (page >= tab.viewer.document.pages.size())
     {
         return;
@@ -1662,6 +1696,11 @@ void editor_place_line(DocumentTab& tab, Tools& tools, size_t page, double x0, d
 void editor_place_stamp(DocumentTab& tab, Tools& tools, int stamp_index, size_t page, double x,
                         double y)
 {
+    if (!usable_point(x, y))
+    {
+        return;
+    }
+
     if (stamp_index < 0 || stamp_index >= (int)tools.stamps.size() || !tools.font_loaded ||
         page >= tab.viewer.document.pages.size())
     {
@@ -1798,4 +1837,11 @@ bool editor_snapshot(DocumentTab& tab, Tools& tools, size_t page, double x, doub
     }
     tools_save_as_stamp(tools, { markup });
     return true;
+}
+
+// A display point a markup can be placed at: finite and not absurdly far off the page.
+static bool usable_point(double x, double y)
+{
+    return std::isfinite(x) && std::isfinite(y) && std::fabs(x) <= MAX_PLACE_COORDINATE &&
+           std::fabs(y) <= MAX_PLACE_COORDINATE;
 }

@@ -46,8 +46,9 @@ struct EditorMarkup
     bool selectable = true; // false for links, form fields and popups: drawn, not edited
 
     Texture texture;
-    double texture_dpi = 0.0; // render resolution it was made at (zoom and monitor scale)
-    IntRect texture_area;     // page pixels at texture_dpi
+    double texture_dpi = 0.0;        // the view's resolution it was made for (zoom, monitor)
+    double texture_render_dpi = 0.0; // what it was rendered at: lower for very big markups
+    IntRect texture_area;            // page pixels at texture_render_dpi
     bool texture_failed = false;
 };
 

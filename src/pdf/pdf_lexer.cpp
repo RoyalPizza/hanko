@@ -1,5 +1,7 @@
 #include "pdf/pdf_lexer.hpp"
 
+#include <cmath>
+
 constexpr int64_t INTEGER_LIMIT = 1000000000000000000LL;
 
 static void lex_number(PdfLexer& lexer, PdfToken& token);
@@ -148,6 +150,7 @@ static void lex_number(PdfLexer& lexer, PdfToken& token)
     bool seen_dot = false;
     bool overflow = false;
     int64_t whole = 0;
+    int dropped_digits = 0; // integer digits past INTEGER_LIMIT: the value is whole * 10^this
     double fraction = 0.0;
     double scale = 0.1;
 
@@ -169,13 +172,16 @@ static void lex_number(PdfLexer& lexer, PdfToken& token)
                 fraction += (c - '0') * scale;
                 scale *= 0.1;
             }
-            else if (whole < INTEGER_LIMIT)
+            else if (whole < INTEGER_LIMIT / 10)
             {
                 whole = whole * 10 + (c - '0');
             }
             else
             {
+                // Too big for an integer (checked before multiplying, so it can't wrap): it
+                // becomes a real of about the right size.
                 overflow = true;
+                dropped_digits++;
             }
             lexer.position++;
             continue;
@@ -200,7 +206,7 @@ static void lex_number(PdfLexer& lexer, PdfToken& token)
     if (seen_dot || overflow)
     {
         token.type = PdfTokenType::REAL;
-        token.real = (double)whole + fraction;
+        token.real = (double)whole * std::pow(10.0, dropped_digits) + fraction;
         if (negative)
         {
             token.real = -token.real;

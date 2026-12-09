@@ -33,6 +33,11 @@ Last updated: 2026-12-08.
   /StampSnapshot annotation. CLI `snapshot`. Owner still to check one in Foxit.
 - M9 (menus in the title bar): one row with the icon, menus and window buttons; the standard
   title bar is gone (custom WM_NCCALCSIZE / WM_NCHITTEST in gui_main).
+- Stress round (owner asked for hours of testing, 2026-12-08): images (XObjects, inline,
+  masks), JPEG baseline + progressive, ASCIIHex/ASCII85/LZW/RunLength, /ToUnicode for
+  substitute fonts, soak mode (--test-soak), GUI-agent fixes. Corpus, GUI and soak results are
+  in TASKS.md notes. Remaining gaps: Type 1/CFF programs, Type 3, patterns/shadings,
+  CCITT/JBIG2/JPX, form fields without appearances.
 - Pushing and releases (owner, 2026-12-08): push after committing, no need to ask. At major
   milestones or when the owner wants a build: bump src/version.hpp, release build, tag and
   `gh release create vX.Y.Z bin\hanko.exe bin\hanko-cli.exe`. v0.8.0 = M8, v0.9.0 = M9.

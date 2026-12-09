@@ -1,13 +1,19 @@
 #include "pdf/pdf_filter.hpp"
 
 #include "compress/inflate.hpp"
+#include "image/jpeg.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 
 constexpr int64_t PREDICTOR_NONE = 1;
 constexpr int64_t PREDICTOR_TIFF = 2;
 constexpr int64_t PREDICTOR_PNG_FIRST = 10;
 constexpr int64_t MAX_COLUMNS = 1 << 24;
+constexpr int LZW_CLEAR = 256;
+constexpr int LZW_END = 257;
+constexpr int LZW_FIRST_CODE = 258;
+constexpr int LZW_TABLE_SIZE = 4096;
 
 struct Predictor
 {
@@ -23,6 +29,15 @@ static bool read_predictor(const PdfObject* parameters, Predictor& predictor);
 static bool apply_png_predictor(const Predictor& predictor, std::vector<uint8_t>& data);
 static bool apply_tiff_predictor(const Predictor& predictor, std::vector<uint8_t>& data);
 static uint8_t paeth(int left, int up, int up_left);
+static PdfFilterResult apply_predictor(const PdfObject* parameters, bool complete,
+                                       std::vector<uint8_t>& data);
+static PdfFilterResult ascii_hex_decode(const std::vector<uint8_t>& in, std::vector<uint8_t>& out);
+static PdfFilterResult ascii85_decode(const std::vector<uint8_t>& in, std::vector<uint8_t>& out);
+static PdfFilterResult lzw_decode(const PdfObject* parameters, const std::vector<uint8_t>& in,
+                                  std::vector<uint8_t>& out);
+static PdfFilterResult run_length_decode(const std::vector<uint8_t>& in,
+                                         std::vector<uint8_t>& out);
+static bool is_white_space(uint8_t c);
 
 PdfFilterResult pdf_filter_apply(std::string_view filter, const PdfObject* parameters,
                                  const std::vector<uint8_t>& in, std::vector<uint8_t>& out)
@@ -31,6 +46,35 @@ PdfFilterResult pdf_filter_apply(std::string_view filter, const PdfObject* param
     if (filter == "FlateDecode" || filter == "Fl")
     {
         return flate_decode(parameters, in, out);
+    }
+    // §7.4.8: a JPEG file. Decoded to its samples, 8 bits per component, which is what the
+    // image's dictionary then describes.
+    if (filter == "DCTDecode" || filter == "DCT")
+    {
+        JpegImage image;
+        if (!jpeg_decode(in.data(), in.size(), image))
+        {
+            return PdfFilterResult::FAILED;
+        }
+        out = std::move(image.samples);
+        return PdfFilterResult::OK;
+    }
+    // The short names are inline-image abbreviations (§8.9.7, Table 94).
+    if (filter == "ASCIIHexDecode" || filter == "AHx")
+    {
+        return ascii_hex_decode(in, out);
+    }
+    if (filter == "ASCII85Decode" || filter == "A85")
+    {
+        return ascii85_decode(in, out);
+    }
+    if (filter == "LZWDecode" || filter == "LZW")
+    {
+        return lzw_decode(parameters, in, out);
+    }
+    if (filter == "RunLengthDecode" || filter == "RL")
+    {
+        return run_length_decode(in, out);
     }
 
     return PdfFilterResult::UNSUPPORTED;
@@ -44,7 +88,14 @@ static PdfFilterResult flate_decode(const PdfObject* parameters, const std::vect
     {
         return PdfFilterResult::FAILED;
     }
+    return apply_predictor(parameters, complete, out);
+}
 
+// §7.4.4.4: Flate and LZW data may be predicted; undone here. complete: the data before it
+// was whole (DAMAGED otherwise).
+static PdfFilterResult apply_predictor(const PdfObject* parameters, bool complete,
+                                       std::vector<uint8_t>& out)
+{
     Predictor predictor;
     if (!read_predictor(parameters, predictor))
     {
@@ -195,4 +246,246 @@ static uint8_t paeth(int left, int up, int up_left)
         return (uint8_t)up;
     }
     return (uint8_t)up_left;
+}
+
+// §7.4.2: pairs of hex digits, white space ignored, '>' ends the data; an odd last digit is
+// followed by an implied 0.
+static PdfFilterResult ascii_hex_decode(const std::vector<uint8_t>& in, std::vector<uint8_t>& out)
+{
+    out.clear();
+    int high = -1;
+    bool ended = false;
+    for (uint8_t c : in)
+    {
+        if (c == '>')
+        {
+            ended = true;
+            break;
+        }
+        if (is_white_space(c))
+        {
+            continue;
+        }
+        int digit = c >= '0' && c <= '9'   ? c - '0'
+                    : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                    : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                           : -1;
+        if (digit < 0)
+        {
+            return out.empty() ? PdfFilterResult::FAILED : PdfFilterResult::DAMAGED;
+        }
+        if (high < 0)
+        {
+            high = digit;
+        }
+        else
+        {
+            out.push_back((uint8_t)(high * 16 + digit));
+            high = -1;
+        }
+    }
+    if (high >= 0)
+    {
+        out.push_back((uint8_t)(high * 16));
+    }
+    return ended ? PdfFilterResult::OK : PdfFilterResult::DAMAGED;
+}
+
+// §7.4.3: groups of 5 characters '!'-'u' are 4 bytes in base 85; 'z' is four zero bytes; a
+// last group of n characters gives n-1 bytes; "~>" ends the data.
+static PdfFilterResult ascii85_decode(const std::vector<uint8_t>& in, std::vector<uint8_t>& out)
+{
+    out.clear();
+    uint32_t group[5] = {};
+    int count = 0;
+    bool ended = false;
+    for (size_t i = 0; i < in.size(); i++)
+    {
+        uint8_t c = in[i];
+        if (c == '~')
+        {
+            ended = true;
+            break;
+        }
+        if (is_white_space(c))
+        {
+            continue;
+        }
+        if (c == 'z' && count == 0)
+        {
+            out.insert(out.end(), 4, 0);
+            continue;
+        }
+        if (c < '!' || c > 'u')
+        {
+            return out.empty() ? PdfFilterResult::FAILED : PdfFilterResult::DAMAGED;
+        }
+        group[count++] = (uint32_t)(c - '!');
+        if (count == 5)
+        {
+            uint64_t value = 0;
+            for (int j = 0; j < 5; j++)
+            {
+                value = value * 85 + group[j];
+            }
+            if (value > 0xFFFFFFFFull)
+            {
+                return PdfFilterResult::DAMAGED;
+            }
+            for (int shift = 24; shift >= 0; shift -= 8)
+            {
+                out.push_back((uint8_t)(value >> shift));
+            }
+            count = 0;
+        }
+    }
+    if (count == 1)
+    {
+        return PdfFilterResult::DAMAGED; // a single character can't be a group
+    }
+    if (count > 1)
+    {
+        // The missing characters count as 'u' (84), and only count-1 bytes are kept.
+        uint64_t value = 0;
+        for (int j = 0; j < 5; j++)
+        {
+            value = value * 85 + (j < count ? group[j] : 84);
+        }
+        for (int j = 0; j < count - 1; j++)
+        {
+            out.push_back((uint8_t)(value >> (24 - 8 * j)));
+        }
+    }
+    return ended ? PdfFilterResult::OK : PdfFilterResult::DAMAGED;
+}
+
+// §7.4.4: variable-length codes from 9 to 12 bits, most significant bit first; 256 clears the
+// table, 257 ends the data. /EarlyChange 1 (the default) widens the codes one entry early.
+static PdfFilterResult lzw_decode(const PdfObject* parameters, const std::vector<uint8_t>& in,
+                                  std::vector<uint8_t>& out)
+{
+    int64_t early = 1;
+    if (parameters != nullptr && parameters->type == PdfType::DICTIONARY)
+    {
+        pdf_get_int(pdf_dictionary_get(*parameters, "EarlyChange"), early);
+    }
+    out.clear();
+
+    // Each entry is its previous entry plus one byte, so the table is two arrays.
+    std::vector<int> prefix(LZW_TABLE_SIZE, -1);
+    std::vector<uint8_t> suffix(LZW_TABLE_SIZE, 0);
+    std::vector<int> length(LZW_TABLE_SIZE, 1);
+    for (int i = 0; i < 256; i++)
+    {
+        suffix[(size_t)i] = (uint8_t)i;
+    }
+    int next = LZW_FIRST_CODE;
+    int width = 9;
+    int previous = -1;
+    uint32_t buffer = 0;
+    int bits = 0;
+    size_t position = 0;
+    bool ended = false;
+    std::vector<uint8_t> entry;
+
+    while (true)
+    {
+        while (bits < width && position < in.size())
+        {
+            buffer = (buffer << 8) | in[position++];
+            bits += 8;
+        }
+        if (bits < width)
+        {
+            break;
+        }
+        int code = (int)((buffer >> (bits - width)) & ((1u << width) - 1));
+        bits -= width;
+
+        if (code == LZW_CLEAR)
+        {
+            next = LZW_FIRST_CODE;
+            width = 9;
+            previous = -1;
+            continue;
+        }
+        if (code == LZW_END)
+        {
+            ended = true;
+            break;
+        }
+        if (code > next || (code == next && previous < 0))
+        {
+            return out.empty() ? PdfFilterResult::FAILED : PdfFilterResult::DAMAGED;
+        }
+
+        // The entry for code (or, for the code being defined, previous + its first byte).
+        int walk = code == next ? previous : code;
+        entry.clear();
+        while (walk >= 0)
+        {
+            entry.push_back(suffix[(size_t)walk]);
+            walk = prefix[(size_t)walk];
+        }
+        std::reverse(entry.begin(), entry.end());
+        if (code == next)
+        {
+            entry.push_back(entry[0]);
+        }
+        out.insert(out.end(), entry.begin(), entry.end());
+
+        if (previous >= 0 && next < LZW_TABLE_SIZE)
+        {
+            prefix[(size_t)next] = previous;
+            suffix[(size_t)next] = entry[0];
+            next++;
+        }
+        previous = code;
+        if (next + (int)early >= (1 << width) && width < 12)
+        {
+            width++;
+        }
+    }
+    return apply_predictor(parameters, ended, out);
+}
+
+// §7.4.5: a length byte n, then n+1 bytes copied (n < 128) or one byte repeated 257-n times
+// (n > 128); 128 ends the data.
+static PdfFilterResult run_length_decode(const std::vector<uint8_t>& in, std::vector<uint8_t>& out)
+{
+    out.clear();
+    size_t position = 0;
+    while (position < in.size())
+    {
+        uint8_t n = in[position++];
+        if (n == 128)
+        {
+            return PdfFilterResult::OK;
+        }
+        if (n < 128)
+        {
+            size_t count = (size_t)n + 1;
+            if (position + count > in.size())
+            {
+                out.insert(out.end(), in.begin() + (ptrdiff_t)position, in.end());
+                return PdfFilterResult::DAMAGED;
+            }
+            out.insert(out.end(), in.begin() + (ptrdiff_t)position,
+                       in.begin() + (ptrdiff_t)(position + count));
+            position += count;
+            continue;
+        }
+        if (position >= in.size())
+        {
+            return PdfFilterResult::DAMAGED;
+        }
+        out.insert(out.end(), (size_t)(257 - n), in[position++]);
+    }
+    return PdfFilterResult::DAMAGED;
+}
+
+// §7.2.2, Table 1.
+static bool is_white_space(uint8_t c)
+{
+    return c == 0 || c == 9 || c == 10 || c == 12 || c == 13 || c == 32;
 }

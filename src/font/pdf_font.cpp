@@ -3,17 +3,22 @@
 #include "file.hpp"
 #include "font/font_encoding.hpp"
 #include "log.hpp"
+#include "pdf/pdf_lexer.hpp"
 #include "utf8.hpp"
 
 #include <windows.h>
 
 #include <cstring>
+#include <unordered_map>
+#include <utility>
 
 constexpr double GLYPH_SPACE_SCALE = 1.0 / 1000.0; // §9.2.4: glyph widths are in 1/1000 em
 constexpr int64_t FLAG_SYMBOLIC = 4;               // §9.8.2, Table 123: font descriptor Flags
 constexpr int64_t FLAG_ITALIC = 64;
 constexpr int64_t FLAG_FORCE_BOLD = 1 << 18;
 constexpr int64_t BOLD_WEIGHT = 600;
+constexpr size_t MAX_CMAP_TOKENS = 1 << 20; // a ToUnicode CMap bigger than this is cut off
+constexpr uint32_t MAX_CMAP_RANGE = 1 << 16;
 constexpr uint32_t SYMBOL_CMAP_BASES[] = { 0x0000, 0xF000, 0xF100, 0xF200 };
 
 // Windows fonts used in place of fonts that aren't embedded, by name prefix.
@@ -43,7 +48,8 @@ constexpr SystemFont DEFAULT_SYSTEM_FONT = { "", "arial.ttf", "arialbd.ttf", "ar
 
 static void load_simple(PdfDocument& document, const PdfObject& dictionary, FontFiles& files,
                         PdfFont& font);
-static void load_composite(PdfDocument& document, const PdfObject& dictionary, PdfFont& font);
+static void load_composite(PdfDocument& document, const PdfObject& dictionary, FontFiles& files,
+                           PdfFont& font);
 static void load_type3(PdfDocument& document, const PdfObject& dictionary, PdfFont& font);
 static bool load_embedded(PdfDocument& document, const PdfObject* descriptor, PdfFont& font);
 static bool load_system(const PdfObject* descriptor, const std::string& name, FontFiles& files,
@@ -57,6 +63,10 @@ static void map_simple_glyphs(const std::array<uint32_t, 256>& unicode, bool sym
 static void read_cid_widths(PdfDocument& document, const PdfObject& cid_font, PdfFont& font);
 static void read_cid_to_glyph(PdfDocument& document, const PdfObject& cid_font, PdfFont& font);
 static std::string strip_subset_prefix(const std::string& name);
+static void read_to_unicode(PdfDocument& document, const PdfObject& dictionary,
+                            std::unordered_map<uint32_t, uint32_t>& map);
+static uint32_t utf16_first(const std::string& bytes);
+static uint32_t code_from_bytes(const std::string& bytes);
 static int64_t descriptor_flags(PdfDocument& document, const PdfObject* descriptor);
 
 void pdf_font_load(PdfDocument& document, const PdfObject& dictionary, FontFiles& files,
@@ -69,7 +79,7 @@ void pdf_font_load(PdfDocument& document, const PdfObject& dictionary, FontFiles
     const PdfObject* subtype = pdf_dictionary_get_resolved(document, dictionary, "Subtype");
     if (pdf_is_name(subtype, "Type0"))
     {
-        load_composite(document, dictionary, font);
+        load_composite(document, dictionary, files, font);
     }
     else if (pdf_is_name(subtype, "Type3"))
     {
@@ -151,7 +161,12 @@ const Path* pdf_font_glyph(PdfFont& font, uint32_t code)
     }
 
     int glyph = 0;
-    if (font.two_byte)
+    if (font.two_byte && !font.code_glyphs.empty())
+    {
+        auto found = font.code_glyphs.find(code);
+        glyph = found != font.code_glyphs.end() ? found->second : 0;
+    }
+    else if (font.two_byte)
     {
         glyph = font.cid_to_glyph.empty()
                     ? (int)code
@@ -198,6 +213,20 @@ static void load_simple(PdfDocument& document, const PdfObject& dictionary, Font
         log_warning("font %s: no outlines available; its text won't be drawn", font.name.c_str());
         return;
     }
+    if (!embedded)
+    {
+        // A substitute finds glyphs by Unicode. /ToUnicode (§9.10.3) knows the characters even
+        // when the encoding doesn't (a Type 1 font's built-in encoding, symbol fonts).
+        std::unordered_map<uint32_t, uint32_t> to_unicode;
+        read_to_unicode(document, dictionary, to_unicode);
+        for (const std::pair<const uint32_t, uint32_t>& entry : to_unicode)
+        {
+            if (entry.first < 256 && entry.second != 0)
+            {
+                unicode[entry.first] = entry.second;
+            }
+        }
+    }
 
     bool symbolic = (descriptor_flags(document, descriptor) & FLAG_SYMBOLIC) != 0;
     map_simple_glyphs(unicode, symbolic, embedded, font);
@@ -224,7 +253,8 @@ static void load_type3(PdfDocument& document, const PdfObject& dictionary, PdfFo
 
 // Type0 fonts with one descendant CIDFont. Only the Identity CMaps (2-byte codes equal to
 // CIDs) are supported, which is what PDF writers use for embedded TrueType.
-static void load_composite(PdfDocument& document, const PdfObject& dictionary, PdfFont& font)
+static void load_composite(PdfDocument& document, const PdfObject& dictionary, FontFiles& files,
+                           PdfFont& font)
 {
     font.two_byte = true;
 
@@ -258,9 +288,27 @@ static void load_composite(PdfDocument& document, const PdfObject& dictionary, P
         return;
     }
 
-    // A substitute font has its own glyph numbering, so CIDs can't be used as glyphs.
-    log_warning("font %s: composite font without embedded TrueType outlines; its text won't "
-                "be drawn",
+    // A substitute font has its own glyph numbering, so CIDs can't be used as glyphs; codes
+    // go through /ToUnicode to the substitute's Unicode cmap instead.
+    std::unordered_map<uint32_t, uint32_t> to_unicode;
+    read_to_unicode(document, dictionary, to_unicode);
+    if (to_unicode.empty() || !load_system(descriptor, font.name, files, font))
+    {
+        font.usable = false;
+        log_warning("font %s: composite font without TrueType outlines or a /ToUnicode map; "
+                    "its text won't be drawn",
+                    font.name.c_str());
+        return;
+    }
+    for (const std::pair<const uint32_t, uint32_t>& entry : to_unicode)
+    {
+        int glyph = truetype_lookup(font.truetype, font.truetype.cmap_unicode, entry.second);
+        if (glyph > 0)
+        {
+            font.code_glyphs[entry.first] = glyph;
+        }
+    }
+    log_warning("font %s: composite font without TrueType outlines; drawn with a substitute",
                 font.name.c_str());
 }
 
@@ -556,6 +604,120 @@ static void read_cid_to_glyph(PdfDocument& document, const PdfObject& cid_font, 
 }
 
 // §9.6.4: embedded subsets are named "ABCDEF+RealName".
+// §9.10.3: a /ToUnicode CMap. Its bfchar entries map one code to a string, its bfrange
+// entries a range of codes to consecutive strings (or to an array of strings). Only the first
+// character of each string is kept: a glyph is looked up by one character.
+static void read_to_unicode(PdfDocument& document, const PdfObject& dictionary,
+                            std::unordered_map<uint32_t, uint32_t>& map)
+{
+    map.clear();
+    const PdfObject* stream = pdf_dictionary_get_resolved(document, dictionary, "ToUnicode");
+    std::vector<uint8_t> data;
+    if (stream->type != PdfType::STREAM || !pdf_document_decode_stream(document, *stream, data))
+    {
+        return;
+    }
+
+    PdfLexer lexer;
+    pdf_lexer_init(lexer, data.data(), data.size(), 0);
+    std::vector<PdfToken> tokens;
+    PdfToken token;
+    while (pdf_lexer_next(lexer, token) && tokens.size() < MAX_CMAP_TOKENS)
+    {
+        tokens.push_back(token);
+    }
+
+    for (size_t i = 0; i < tokens.size(); i++)
+    {
+        if (pdf_token_is_keyword(tokens[i], "beginbfchar"))
+        {
+            for (i++; i + 1 < tokens.size() && !pdf_token_is_keyword(tokens[i], "endbfchar");
+                 i += 2)
+            {
+                if (tokens[i].type == PdfTokenType::STRING &&
+                    tokens[i + 1].type == PdfTokenType::STRING)
+                {
+                    map[code_from_bytes(tokens[i].text)] = utf16_first(tokens[i + 1].text);
+                }
+            }
+        }
+        else if (pdf_token_is_keyword(tokens[i], "beginbfrange"))
+        {
+            for (i++; i + 2 < tokens.size() && !pdf_token_is_keyword(tokens[i], "endbfrange");)
+            {
+                if (tokens[i].type != PdfTokenType::STRING ||
+                    tokens[i + 1].type != PdfTokenType::STRING)
+                {
+                    i++;
+                    continue;
+                }
+                uint32_t low = code_from_bytes(tokens[i].text);
+                uint32_t high = code_from_bytes(tokens[i + 1].text);
+                if (high < low || high - low > MAX_CMAP_RANGE)
+                {
+                    i += 3;
+                    continue;
+                }
+                if (tokens[i + 2].type == PdfTokenType::STRING)
+                {
+                    uint32_t first = utf16_first(tokens[i + 2].text);
+                    for (uint32_t code = low; code <= high; code++)
+                    {
+                        map[code] = first + (code - low);
+                    }
+                    i += 3;
+                    continue;
+                }
+                // [ <dst> <dst> ... ]: one string per code.
+                size_t j = i + 2;
+                if (tokens[j].type == PdfTokenType::ARRAY_BEGIN)
+                {
+                    j++;
+                    for (uint32_t code = low;
+                         j < tokens.size() && tokens[j].type == PdfTokenType::STRING &&
+                         code <= high;
+                         code++, j++)
+                    {
+                        map[code] = utf16_first(tokens[j].text);
+                    }
+                    while (j < tokens.size() && tokens[j].type != PdfTokenType::ARRAY_END)
+                    {
+                        j++;
+                    }
+                }
+                i = j + 1;
+            }
+        }
+    }
+}
+
+// The first character of a UTF-16BE string (a surrogate pair is one character).
+static uint32_t utf16_first(const std::string& bytes)
+{
+    if (bytes.size() < 2)
+    {
+        return bytes.empty() ? 0 : (uint8_t)bytes[0];
+    }
+    uint32_t first = ((uint32_t)(uint8_t)bytes[0] << 8) | (uint8_t)bytes[1];
+    if (first >= 0xD800 && first < 0xDC00 && bytes.size() >= 4)
+    {
+        uint32_t second = ((uint32_t)(uint8_t)bytes[2] << 8) | (uint8_t)bytes[3];
+        return 0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00);
+    }
+    return first;
+}
+
+// A code from a CMap string: its bytes, big-endian.
+static uint32_t code_from_bytes(const std::string& bytes)
+{
+    uint32_t code = 0;
+    for (size_t i = 0; i < bytes.size() && i < 4; i++)
+    {
+        code = (code << 8) | (uint8_t)bytes[i];
+    }
+    return code;
+}
+
 static std::string strip_subset_prefix(const std::string& name)
 {
     if (name.size() > 7 && name[6] == '+')

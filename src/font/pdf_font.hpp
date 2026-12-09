@@ -31,6 +31,9 @@ struct PdfFont
     std::unordered_map<uint32_t, double> cid_widths;
     double default_width = 1.0;
     std::vector<uint16_t> cid_to_glyph;
+    // Composite fonts drawn with a substitute: code to the substitute's glyph, through the
+    // font's /ToUnicode map (the substitute's glyph numbers aren't the font's CIDs).
+    std::unordered_map<uint32_t, int> code_glyphs;
 
     std::unordered_map<int, Path> glyph_cache;
 };

@@ -25,6 +25,23 @@ constexpr int MAX_COLOR_COMPONENTS = 32; // §8.6.6.5: DeviceN allows up to 32 c
 constexpr int MAX_INDEXED_HIGH = 255;
 constexpr int MAX_PAGE_PIXELS = 1 << 24; // per side
 constexpr int64_t MAX_ANNOTATION_PIXELS = 64LL * 1024 * 1024;
+constexpr int64_t MAX_IMAGE_PIXELS = 64LL * 1024 * 1024;
+constexpr size_t MAX_CACHED_IMAGE_BYTES = 512ull * 1024 * 1024;
+constexpr size_t MAX_INLINE_IMAGE_KEYS = 32;
+
+// §8.9.7, Table 93-94: abbreviations in inline images, and what they stand for.
+struct Abbreviation
+{
+    const char* short_name;
+    const char* full_name;
+};
+
+constexpr Abbreviation INLINE_KEYS[] = {
+    { "W", "Width" },       { "H", "Height" },     { "BPC", "BitsPerComponent" },
+    { "CS", "ColorSpace" }, { "D", "Decode" },     { "DP", "DecodeParms" },
+    { "F", "Filter" },      { "IM", "ImageMask" }, { "I", "Interpolate" },
+    { "L", "Length" },
+};
 
 enum class ColorSpaceKind
 {
@@ -264,6 +281,16 @@ static void draw_xobject(Renderer& renderer, const PdfObject& resources, const s
 static void draw_form(Renderer& renderer, const PdfObject& form,
                       const PdfObject& parent_resources);
 static void skip_inline_image(PdfLexer& lexer);
+static bool read_inline_image(PdfLexer& lexer, PdfObject& image);
+static void draw_image(Renderer& renderer, const PdfObject& resources, const PdfObject& image,
+                       bool cacheable);
+static bool decode_image(Renderer& renderer, const PdfObject& resources, const PdfObject& image,
+                         RenderImage& out);
+static bool read_mask(Renderer& renderer, const PdfObject& mask, bool stencil, int& width,
+                      int& height, std::vector<uint8_t>& values);
+static ColorSpace image_color_space(Renderer& renderer, const PdfObject& resources,
+                                    const PdfObject* object);
+static uint32_t read_sample(const uint8_t* row, int64_t index, int bits);
 static void draw_annotations(Renderer& renderer, const PdfPage& page, const Matrix& page_matrix);
 static void draw_annotation(Renderer& renderer, const PdfObject& annotation_object,
                             const Matrix& page_matrix);
@@ -888,13 +915,14 @@ static void run_operator(Renderer& renderer, Operator op, std::vector<PdfObject>
             return;
 
         case Operator::BEGIN_INLINE_IMAGE:
-            skip_inline_image(lexer);
-            if (!renderer.warned_images)
+        {
+            PdfObject image;
+            if (read_inline_image(lexer, image))
             {
-                log_warning("images aren't drawn yet");
-                renderer.warned_images = true;
+                draw_image(renderer, resources, image, false);
             }
             return;
+        }
     }
 }
 
@@ -1377,7 +1405,7 @@ static ColorSpace parse_color_space(Renderer& renderer, const PdfObject* object)
                          ? ColorSpaceKind::CMYK
                          : (components == 3 ? ColorSpaceKind::RGB : ColorSpaceKind::GRAY);
     }
-    else if (family == "Indexed" && object->items.size() >= 4)
+    else if ((family == "Indexed" || family == "I") && object->items.size() >= 4)
     {
         ColorSpace base = parse_color_space(renderer, &object->items[1]);
         int64_t high = 0;
@@ -1520,11 +1548,9 @@ static void draw_xobject(Renderer& renderer, const PdfObject& resources, const s
         draw_form(renderer, *xobject, resources);
         return;
     }
-
-    if (!renderer.warned_images)
+    if (pdf_is_name(subtype, "Image"))
     {
-        log_warning("images aren't drawn yet");
-        renderer.warned_images = true;
+        draw_image(renderer, resources, *xobject, true);
     }
 }
 
@@ -1589,6 +1615,450 @@ static void draw_form(Renderer& renderer, const PdfObject& form, const PdfObject
 
     renderer.open_forms.pop_back();
     pop_state(renderer);
+}
+
+// §8.9: an image is drawn onto the unit square of user space, through the CTM, with the fill
+// alpha. Image XObjects are decoded once per cache; inline images and image masks (which take
+// the current fill colour) each time.
+static void draw_image(Renderer& renderer, const PdfObject& resources, const PdfObject& image,
+                       bool cacheable)
+{
+    PdfDocument& document = *renderer.document;
+    const PdfObject* mask_flag = pdf_dictionary_get_resolved(document, image, "ImageMask");
+    bool is_mask = mask_flag->type == PdfType::BOOL && mask_flag->boolean;
+    cacheable = cacheable && !is_mask;
+
+    RenderImage decoded;
+    const RenderImage* use = &decoded;
+    if (cacheable)
+    {
+        // An image whose colour space is a resource name decodes differently under other
+        // resources: then it is decoded again.
+        RenderCache& cache = *renderer.cache;
+        auto found = cache.images.find(&image);
+        if (found != cache.images.end() && found->second.resources != nullptr &&
+            found->second.resources != &resources)
+        {
+            cache.image_bytes -= found->second.pixels.size();
+            cache.images.erase(found);
+            found = cache.images.end();
+        }
+        if (found == cache.images.end())
+        {
+            RenderImage fresh;
+            decode_image(renderer, resources, image, fresh);
+            if (cache.image_bytes + fresh.pixels.size() > MAX_CACHED_IMAGE_BYTES)
+            {
+                cache.images.clear(); // rare: start again rather than grow without end
+                cache.image_bytes = 0;
+            }
+            cache.image_bytes += fresh.pixels.size();
+            found = cache.images.emplace(&image, std::move(fresh)).first;
+        }
+        use = &found->second;
+    }
+    else
+    {
+        decode_image(renderer, resources, image, decoded);
+    }
+    if (use->pixels.empty())
+    {
+        return;
+    }
+    raster_image(*renderer.bitmap, use->pixels.data(), use->width, use->height, renderer.state.ctm,
+                 renderer.state.fill_alpha, current_clip(renderer));
+}
+
+// §8.9.5: the samples (after the stream's filters, e.g. DCTDecode) mapped through /Decode and
+// the colour space to RGB, with alpha from /SMask (§11.6.5.3), an explicit /Mask (§8.9.6.3) or
+// a colour key (§8.9.6.4). An image mask (§8.9.6.2) paints the fill colour where its samples
+// are 0. Returns false (out empty) if the image can't be decoded.
+static bool decode_image(Renderer& renderer, const PdfObject& resources, const PdfObject& image,
+                         RenderImage& out)
+{
+    PdfDocument& document = *renderer.document;
+    out = RenderImage{};
+    int64_t width = 0;
+    int64_t height = 0;
+    int64_t bits = 0;
+    pdf_get_int(pdf_dictionary_get_resolved(document, image, "Width"), width);
+    pdf_get_int(pdf_dictionary_get_resolved(document, image, "Height"), height);
+    pdf_get_int(pdf_dictionary_get_resolved(document, image, "BitsPerComponent"), bits);
+    const PdfObject* mask_flag = pdf_dictionary_get_resolved(document, image, "ImageMask");
+    bool is_mask = mask_flag->type == PdfType::BOOL && mask_flag->boolean;
+    // Each side checked before multiplying, so huge sizes can't overflow the product.
+    if (width <= 0 || height <= 0 || width > MAX_IMAGE_PIXELS || height > MAX_IMAGE_PIXELS ||
+        width > MAX_IMAGE_PIXELS / height)
+    {
+        return false;
+    }
+
+    // Filters we don't decode: noted once per page, not as errors per image.
+    const PdfObject* filter = pdf_dictionary_get_resolved(document, image, "Filter");
+    const PdfObject* last_filter = filter->type == PdfType::ARRAY && !filter->items.empty()
+                                       ? pdf_resolve(document, &filter->items.back())
+                                       : filter;
+    const char* unsupported[] = { "JPXDecode", "JBIG2Decode", "CCITTFaxDecode", "CCF" };
+    for (const char* name : unsupported)
+    {
+        if (pdf_is_name(last_filter, name))
+        {
+            if (!renderer.warned_images)
+            {
+                log_warning("images with %s aren't drawn yet", name);
+                renderer.warned_images = true;
+            }
+            return false;
+        }
+    }
+
+    std::vector<uint8_t> data;
+    if (!pdf_document_decode_stream(document, image, data))
+    {
+        return false;
+    }
+
+    ColorSpace space;
+    int components = 1;
+    if (is_mask)
+    {
+        bits = 1;
+    }
+    else
+    {
+        const PdfObject* named = pdf_dictionary_get_resolved(document, image, "ColorSpace");
+        space = image_color_space(renderer, resources, named);
+        bool device = pdf_is_name(named, "DeviceGray") || pdf_is_name(named, "DeviceRGB") ||
+                      pdf_is_name(named, "DeviceCMYK") || pdf_is_name(named, "G") ||
+                      pdf_is_name(named, "RGB") || pdf_is_name(named, "CMYK");
+        if (named->type == PdfType::NAME && !device)
+        {
+            out.resources = &resources;
+        }
+        components = space.components;
+        if (bits == 0 &&
+            (pdf_is_name(last_filter, "DCTDecode") || pdf_is_name(last_filter, "DCT")))
+        {
+            bits = 8;
+        }
+    }
+    if (components < 1 || components > 4 ||
+        (bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16))
+    {
+        return false;
+    }
+
+    int64_t row_bytes = (width * components * bits + 7) / 8;
+    if ((int64_t)data.size() < row_bytes * height)
+    {
+        data.resize((size_t)(row_bytes * height), 0); // short data: the rest stays 0
+    }
+
+    // §8.9.5.2: /Decode maps each sample's range to the colour space's.
+    double max_value = (double)((1LL << bits) - 1);
+    double low[4] = { 0.0, 0.0, 0.0, 0.0 };
+    double high[4] = { 1.0, 1.0, 1.0, 1.0 };
+    if (space.kind == ColorSpaceKind::INDEXED && !is_mask)
+    {
+        high[0] = max_value;
+    }
+    const PdfObject* decode = pdf_dictionary_get_resolved(document, image, "Decode");
+    if (decode->type == PdfType::ARRAY && decode->items.size() >= 2 * (size_t)components)
+    {
+        for (int i = 0; i < components; i++)
+        {
+            pdf_get_number(pdf_resolve(document, &decode->items[2 * (size_t)i]), low[i]);
+            pdf_get_number(pdf_resolve(document, &decode->items[2 * (size_t)i + 1]), high[i]);
+        }
+    }
+
+    // Masks: a soft mask, an explicit stencil, or colour-key ranges on the raw samples.
+    std::vector<uint8_t> alpha;
+    int alpha_width = 0;
+    int alpha_height = 0;
+    int64_t key_ranges[8] = {};
+    bool has_key = false;
+    const PdfObject* soft = pdf_dictionary_get_resolved(document, image, "SMask");
+    const PdfObject* explicit_mask = pdf_dictionary_get_resolved(document, image, "Mask");
+    if (!is_mask && soft->type == PdfType::STREAM)
+    {
+        read_mask(renderer, *soft, false, alpha_width, alpha_height, alpha);
+    }
+    else if (!is_mask && explicit_mask->type == PdfType::STREAM)
+    {
+        read_mask(renderer, *explicit_mask, true, alpha_width, alpha_height, alpha);
+    }
+    else if (!is_mask && explicit_mask->type == PdfType::ARRAY &&
+             explicit_mask->items.size() >= 2 * (size_t)components)
+    {
+        has_key = true;
+        for (int i = 0; i < 2 * components; i++)
+        {
+            pdf_get_int(pdf_resolve(document, &explicit_mask->items[(size_t)i]), key_ranges[i]);
+        }
+    }
+
+    // One-component images (grey, indexed, separations) map each possible sample through a
+    // table instead of converting every pixel.
+    std::vector<Color> table;
+    if (components == 1 && bits <= 8 && !is_mask)
+    {
+        for (int64_t raw = 0; raw <= (int64_t)max_value; raw++)
+        {
+            double value = low[0] + raw * (high[0] - low[0]) / max_value;
+            table.push_back(to_rgb(space, &value));
+        }
+    }
+
+    out.width = (int)width;
+    out.height = (int)height;
+    out.pixels.assign((size_t)width * (size_t)height * 4, 255);
+    Color fill = renderer.state.fill_color;
+    for (int64_t y = 0; y < height; y++)
+    {
+        const uint8_t* row = &data[(size_t)(y * row_bytes)];
+        uint8_t* target = &out.pixels[(size_t)(y * width) * 4];
+        for (int64_t x = 0; x < width; x++, target += 4)
+        {
+            uint32_t raw[4] = {};
+            double values[4] = {};
+            uint32_t full[4] = {}; // as stored, for colour keys
+            for (int i = 0; i < components; i++)
+            {
+                full[i] = read_sample(row, x * components + i, (int)bits);
+                // 16-bit samples: the high byte is plenty for the screen.
+                raw[i] = bits == 16 ? full[i] >> 8 : full[i];
+            }
+            double scale = bits == 16 ? 255.0 : max_value;
+            for (int i = 0; i < components; i++)
+            {
+                values[i] = low[i] + raw[i] * (high[i] - low[i]) / scale;
+            }
+
+            Color color;
+            if (is_mask)
+            {
+                color = fill;
+                target[3] = values[0] < 0.5 ? 255 : 0;
+            }
+            else if (!table.empty())
+            {
+                color = table[raw[0]];
+            }
+            else
+            {
+                color = to_rgb(space, values);
+            }
+            target[0] = (uint8_t)(color.r * 255.0 + 0.5);
+            target[1] = (uint8_t)(color.g * 255.0 + 0.5);
+            target[2] = (uint8_t)(color.b * 255.0 + 0.5);
+
+            if (has_key)
+            {
+                bool inside = true;
+                for (int i = 0; i < components; i++)
+                {
+                    int64_t sample = (int64_t)full[i];
+                    inside =
+                        inside && sample >= key_ranges[2 * i] && sample <= key_ranges[2 * i + 1];
+                }
+                target[3] = inside ? 0 : 255;
+            }
+            else if (!alpha.empty())
+            {
+                // The mask may have its own size: take the sample under this pixel.
+                int64_t mask_x = x * alpha_width / width;
+                int64_t mask_y = y * alpha_height / height;
+                target[3] = alpha[(size_t)(mask_y * alpha_width + mask_x)];
+            }
+        }
+    }
+    return true;
+}
+
+// A soft mask (grey levels, §11.6.5.3) or an explicit stencil mask (1 = masked out,
+// §8.9.6.3) as opacity values 0-255.
+static bool read_mask(Renderer& renderer, const PdfObject& mask, bool stencil, int& width,
+                      int& height, std::vector<uint8_t>& values)
+{
+    PdfDocument& document = *renderer.document;
+    int64_t mask_width = 0;
+    int64_t mask_height = 0;
+    int64_t bits = stencil ? 1 : 8;
+    pdf_get_int(pdf_dictionary_get_resolved(document, mask, "Width"), mask_width);
+    pdf_get_int(pdf_dictionary_get_resolved(document, mask, "Height"), mask_height);
+    pdf_get_int(pdf_dictionary_get_resolved(document, mask, "BitsPerComponent"), bits);
+    std::vector<uint8_t> data;
+    if (mask_width <= 0 || mask_height <= 0 || mask_width > MAX_IMAGE_PIXELS ||
+        mask_height > MAX_IMAGE_PIXELS || mask_width > MAX_IMAGE_PIXELS / mask_height ||
+        (bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16) ||
+        !pdf_document_decode_stream(document, mask, data))
+    {
+        return false;
+    }
+    int64_t row_bytes = (mask_width * bits + 7) / 8;
+    if ((int64_t)data.size() < row_bytes * mask_height)
+    {
+        data.resize((size_t)(row_bytes * mask_height), 0);
+    }
+    double low = 0.0;
+    double high = 1.0;
+    const PdfObject* decode = pdf_dictionary_get_resolved(document, mask, "Decode");
+    if (decode->type == PdfType::ARRAY && decode->items.size() >= 2)
+    {
+        pdf_get_number(pdf_resolve(document, &decode->items[0]), low);
+        pdf_get_number(pdf_resolve(document, &decode->items[1]), high);
+    }
+
+    double max_value = (double)((1LL << bits) - 1);
+    width = (int)mask_width;
+    height = (int)mask_height;
+    values.assign((size_t)(mask_width * mask_height), 255);
+    for (int64_t y = 0; y < mask_height; y++)
+    {
+        const uint8_t* row = &data[(size_t)(y * row_bytes)];
+        for (int64_t x = 0; x < mask_width; x++)
+        {
+            double value = low + read_sample(row, x, (int)bits) * (high - low) / max_value;
+            uint8_t opacity = stencil ? (value >= 0.5 ? 0 : 255)
+                                      : (uint8_t)(std::clamp(value, 0.0, 1.0) * 255.0 + 0.5);
+            values[(size_t)(y * mask_width + x)] = opacity;
+        }
+    }
+    return true;
+}
+
+// An image's colour space: a name of the resources' /ColorSpace, or one given directly.
+static ColorSpace image_color_space(Renderer& renderer, const PdfObject& resources,
+                                    const PdfObject* object)
+{
+    object = pdf_resolve(*renderer.document, object);
+    const char* direct[] = { "DeviceGray", "DeviceRGB", "DeviceCMYK", "G", "RGB", "CMYK" };
+    if (object->type == PdfType::NAME)
+    {
+        bool is_direct = false;
+        for (const char* name : direct)
+        {
+            is_direct = is_direct || object->text == name;
+        }
+        if (!is_direct)
+        {
+            const PdfObject* named =
+                find_resource(renderer, resources, "ColorSpace", object->text);
+            if (!pdf_is_null(named))
+            {
+                object = named;
+            }
+        }
+    }
+    return parse_color_space(renderer, object);
+}
+
+// The sample at index (in samples, not bytes) of a row of bits-per-sample values, most
+// significant bit first (§8.9.5.1).
+static uint32_t read_sample(const uint8_t* row, int64_t index, int bits)
+{
+    switch (bits)
+    {
+        case 8:
+            return row[index];
+        case 16:
+            return (uint32_t)((row[2 * index] << 8) | row[2 * index + 1]);
+        default:
+        {
+            int64_t bit = index * bits;
+            int shift = 8 - bits - (int)(bit % 8);
+            return (uint32_t)((row[bit / 8] >> shift) & ((1 << bits) - 1));
+        }
+    }
+}
+
+// §8.9.7: BI, then key-value pairs with abbreviated keys, then ID, one white-space byte, the
+// data, and EI. The keys are spelled out so the image reads like an XObject; the data's end is
+// /L (if given) or the first EI between white space.
+static bool read_inline_image(PdfLexer& lexer, PdfObject& image)
+{
+    image = pdf_make_dictionary();
+    image.type = PdfType::STREAM;
+    bool found_id = false;
+    for (size_t pairs = 0; pairs <= MAX_INLINE_IMAGE_KEYS; pairs++)
+    {
+        size_t before = lexer.position;
+        PdfToken token;
+        if (!pdf_lexer_next(lexer, token))
+        {
+            return false;
+        }
+        if (pdf_token_is_keyword(token, "ID"))
+        {
+            found_id = true;
+            break;
+        }
+        if (pairs == MAX_INLINE_IMAGE_KEYS)
+        {
+            break; // too many keys: not an image we read
+        }
+        lexer.position = before;
+        PdfObject key;
+        PdfObject value;
+        if (!pdf_parse_object(lexer, key) || key.type != PdfType::NAME ||
+            !pdf_parse_object(lexer, value))
+        {
+            skip_inline_image(lexer);
+            return false;
+        }
+        std::string name = key.text;
+        for (const Abbreviation& abbreviation : INLINE_KEYS)
+        {
+            if (name == abbreviation.short_name)
+            {
+                name = abbreviation.full_name;
+            }
+        }
+        pdf_dictionary_set(image, name, value);
+    }
+
+    if (!found_id)
+    {
+        skip_inline_image(lexer);
+        return false;
+    }
+    size_t start = lexer.position + 1; // one white-space byte follows ID
+    int64_t length = 0;
+    if (pdf_get_int(pdf_dictionary_get(image, "Length"), length) && length >= 0 &&
+        start + (size_t)length <= lexer.len)
+    {
+        image.stream.assign(lexer.data + start, lexer.data + start + length);
+        lexer.position = start + (size_t)length;
+        // Past the data, the EI keyword.
+        PdfToken token;
+        size_t before = lexer.position;
+        if (!pdf_lexer_next(lexer, token) || !pdf_token_is_keyword(token, "EI"))
+        {
+            lexer.position = before;
+        }
+        return true;
+    }
+    size_t data_start = start;
+    size_t position = data_start;
+    while (position + 1 < lexer.len)
+    {
+        bool before_ok = position > 0 && pdf_is_whitespace(lexer.data[position - 1]);
+        bool after_ok = position + 2 >= lexer.len || pdf_is_whitespace(lexer.data[position + 2]) ||
+                        pdf_is_delimiter(lexer.data[position + 2]);
+        if (lexer.data[position] == 'E' && lexer.data[position + 1] == 'I' && before_ok &&
+            after_ok)
+        {
+            size_t data_end = position - 1; // the white space before EI isn't data
+            image.stream.assign(lexer.data + data_start,
+                                lexer.data + std::max(data_start, data_end));
+            lexer.position = position + 2;
+            return true;
+        }
+        position++;
+    }
+    lexer.position = lexer.len;
+    return false;
 }
 
 // §8.9.7: BI <key value pairs> ID <binary data> EI. The data length isn't stored, so find "EI"
