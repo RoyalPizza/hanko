@@ -6,6 +6,8 @@
 #include "settings.hpp"
 #include "stamp/stamp.hpp"
 
+#include "imgui.h"
+
 #include <d3d11.h>
 
 #include <string>
@@ -41,12 +43,24 @@ struct Tools
     Settings settings;
     std::vector<Stamp> stamps;
     std::vector<Texture> previews; // one per stamp
-    double previews_scale = 0.0;   // pixels per point the previews were made at
-    bool stamps_changed = false;   // save the stamps file and rebuild previews
+    // The Date tool's ghost: today's date as it will be placed, and where its texture's
+    // top-left corner is from the click point, in its pixels.
+    Texture date_preview;
+    double date_preview_scale = 0.0;
+    float date_preview_x = 0.0f;
+    float date_preview_y = 0.0f;
+    std::string date_preview_key; // text, size, colour and scale it was made for
+    double previews_scale = 0.0;  // pixels per point the previews were made at
+    bool stamps_changed = false;  // save the stamps file and rebuild previews
 
     FontFiles font_files;
     PdfFont font;
     bool font_loaded = false;
+    // The same font (Arial) in Dear ImGui, for typing new text as it will look; and its size
+    // in Dear ImGui per point of font size (ImGui sizes a font by ascent plus descent, PDF by
+    // its em). nullptr / 0 until known.
+    ImFont* typing_font = nullptr;
+    float typing_font_ratio = 0.0f;
 
     // "Save as stamp": the markups to save, waiting for a name.
     bool naming_stamp = false;
@@ -72,6 +86,7 @@ struct Tools
     float properties_pivot_x = 0.0f; // 1: the point is its top-right corner, 0: top-left
     float properties_rect[4] = {};   // where it was last drawn: x0 y0 x1 y1, screen pixels
 
+    bool open_colors = false; // open the colour row next frame (--test-colors)
     bool show_settings = false;
     int settings_theme = 0; // the Theme picked in the settings dialog
     int theme_before = 0;   // the Theme when the dialog opened, for Cancel

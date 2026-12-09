@@ -28,6 +28,7 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
+            VALUE "CompanyName", APP_COMPANY_TEXT
             VALUE "FileDescription", APP_DESCRIPTION
             VALUE "FileVersion", VERSION_TEXT
             VALUE "InternalName", APP_NAME_TEXT

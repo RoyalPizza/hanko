@@ -17,7 +17,7 @@ Last updated: 2026-12-09.
   follows the mouse; Save as stamp from the context menu; Tools > Settings (author, date format).
   Settings and stamps in %APPDATA%\Hanko\hanko.ini / stamps.ini.
 - M6 (Windows integration): red seal icon with a rubber stamp (assets/hanko.ico) on both exes,
-  the window and the taskbar; version info (src/version.hpp, now 0.11.0); manifest (asInvoker, Win10/11, PerMonitorV2,
+  the window and the taskbar; version info (src/version.hpp, now 0.12.0); manifest (asInvoker, Win10/11, PerMonitorV2,
   long paths, common controls); the icon font is embedded in the viewer; Help > About.
 - M7 (resize and cursors): handles on the selection (corners uniform, edges stretch, no edge
   handles with text; a new line alone gets end handles); new text scales its font size, ink and
@@ -42,19 +42,32 @@ Last updated: 2026-12-09.
 - Pushing and releases (owner, 2026-12-08): push after committing, no need to ask. At major
   milestones or when the owner wants a build: bump src/version.hpp, release build, tag and
   `gh release create vX.Y.Z bin\hanko.exe bin\hanko-cli.exe`. v0.8.0 = M8, v0.9.0 = M9,
-  v0.10.0 = stress round, v0.11.0 = signature pad, themes, UI polish.
+  v0.10.0 = stress round, v0.11.0 = signature pad, themes, UI polish,
+  v0.12.0 = typing as it looks, date preview, basic colours, replace stamps, save-stamp.
 - Signature pad (2026-12-09, in v0.11.0): "New signature..." in the stamps panel and
   Tools menu opens a pad; the drawing is saved as an ink stamp. Owner to try it.
 - Themes and UI polish (branch `ui-clean`, merged into main, v0.11.0, 2026-12-09):
-  src/gui/theme.* with Graphite (default), Daylight, Washi, Matsuri and Classic (the old
-  look), picked in Tools > Settings (live preview), saved as `theme` in hanko.ini. Owner chose
+  src/gui/theme.* with Matsuri (the default, owner's favourite), Graphite, Daylight, Washi
+  and Classic (the old look), picked in Tools > Settings (live preview), saved as `theme` in
+  hanko.ini. Owner chose
   them from 7 concepts (also tried: Sakura, Treasure Map, Neon Tokyo); owner likes fun,
   colourful software (LDtk) and Japan / anime / One Piece. Also: no letter keys for the tools
-  (only 1-9 for stamps, Ctrl+O / Ctrl+S; zoom keys, Esc, Delete, Ctrl+W and page keys kept),
+  (only 1-9 for stamps, Ctrl+O / Ctrl+S, Ctrl+= / Ctrl+- to zoom; Esc, Delete, Ctrl+W and
+  page keys kept; Ctrl+0/1/2 removed),
   "Edit existing" checkbox, toolbar centred with dividers, stamps panel folds to a strip,
   tab right-click menu (Close / Close Others / Close All), a ⌄ list of open files at the
   right of the tab row, our own pan cursor (open hand / fist). Screenshots of the concepts
   in docs/ui-concepts/ (a made-up checklist, not a work file).
+- Owner's stamps are in %APPDATA%\Hanko\stamps.ini (his and another person's initials and
+  signatures, four Node text stamps), made from the work sample with the new CLI `save-stamp`
+  and by hand. Sample details stay out of this public repo. Adding initials and signatures
+  as stamps is the app's purpose: do it when asked, don't hold back.
+- v0.12.0 (2026-12-09): Matsuri as default theme, Ctrl+0/1/2 removed, save-stamp, /DS text
+  colour, no Date stamp, Date tool ghost, 8 basic colours, typing shown
+  as it will look, replace a stamp by saving under its name, Escape to Select while typing,
+  file description "Hanko" and taskbar app id "RoyalPizza.Hanko"; company "RoyalPizza".
+  Later maybe: register for "Open with" PDFs (per-user registry, Settings button); owner
+  deferred it.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).

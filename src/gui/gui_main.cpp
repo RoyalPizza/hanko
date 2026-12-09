@@ -18,6 +18,7 @@
 #include <commdlg.h>
 #include <d3d11.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 
 #include <algorithm>
 #include <cmath>
@@ -37,6 +38,7 @@ constexpr float ICON_WIDTH = 18.0f;
 constexpr float ICON_OFFSET_Y = 0.0f;
 constexpr const wchar_t* WINDOW_CLASS = L"hanko";
 constexpr const wchar_t* APP_NAME = L"Hanko";
+constexpr const wchar_t* APP_USER_MODEL_ID = L"RoyalPizza.Hanko"; // Company.Product
 constexpr const char* ERROR_TITLE = "Hanko";
 constexpr const char* CLOSE_TITLE = "Unsaved changes";
 constexpr const char* QUIT_TITLE = "Quit Hanko";
@@ -55,6 +57,7 @@ constexpr UiFontFiles UI_FONT_FILES[THEME_FONT_COUNT] = {
     { "segoeui.ttf", 0, false, "YuGothR.ttc" },
     { "UDDigiKyokashoN-R.ttc", 1, true, "segoeui.ttf" }, // face 1: NP, the proportional one
 };
+constexpr const char* TYPING_FONT_FILE = "arial.ttf";
 constexpr ImWchar JIS_ROMAN_GLYPHS[] = { 0x5C, 0x5C, 0x7E, 0x7E, 0 }; // ranges, 0-ended
 constexpr float TOOLBAR_GROUP_GAP = 24.0f;
 constexpr float STAMPS_PANEL_WIDTH = 230.0f;
@@ -137,6 +140,7 @@ struct Gui
     float test_mouse_x = 0.0f;
     float test_mouse_y = 0.0f;
     bool test_mouse_down = false;
+    bool test_escape = false;  // --test-escape: Escape is pressed on TEST_PRESS_FRAME
     bool quit_request = false; // ask about unsaved changes before quitting
     bool quit_confirmed = false;
     float dpi_scale = 1.0f;
@@ -220,6 +224,12 @@ static void set_window_icons(UINT dpi);
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 {
     log_open_file(file_executable_folder() + LOG_FILE_NAME);
+    // Our own taskbar identity, so a pinned Hanko still matches after the exe moves (without
+    // one Windows goes by the exe's path). Before any window is made.
+    if (FAILED(SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)))
+    {
+        log_warning("can't set the taskbar app id");
+    }
     float dpi_scale = ImGui_ImplWin32_GetDpiScaleForMonitor(
         MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY));
 
@@ -258,10 +268,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     setup_imgui(dpi_scale);
     gui.dpi_scale = dpi_scale;
     tools_init(gui.tools);
-    Theme theme = Theme::GRAPHITE;
+    Theme theme = Theme::MATSURI;
     if (!theme_from_key(gui.tools.settings.theme, theme))
     {
-        log_warning("unknown theme %s in the settings; using Graphite",
+        log_warning("unknown theme %s in the settings; using Matsuri",
                     gui.tools.settings.theme.c_str());
     }
     gui.tools.theme_request = (int)theme;
@@ -326,6 +336,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         if (gui.tools.theme_request >= 0 && gui.tools.theme_request < THEME_COUNT)
         {
             theme_apply((Theme)gui.tools.theme_request, gui.dpi_scale);
+            // The markups' own font (Arial for Helvetica, as stamp/markup.cpp draws it), for
+            // typing.
+            gui.tools.typing_font = add_font_file(TYPING_FONT_FILE, 0, false, false);
             use_theme_font();
             gui.tools.theme_request = -1;
         }
@@ -671,6 +684,14 @@ static void run_frame()
 
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    if (gui.test_escape && gui.frames_drawn == TEST_PRESS_FRAME)
+    {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    }
+    if (gui.test_escape && gui.frames_drawn == TEST_PRESS_FRAME + 1)
+    {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    }
     if (gui.test_mouse)
     {
         ImGuiIO& io = ImGui::GetIO();
@@ -898,15 +919,15 @@ static void draw_menu()
         {
             viewer.zoom_request = ZoomRequest::STEP_OUT;
         }
-        if (ImGui::MenuItem("Actual Size", "Ctrl+0"))
+        if (ImGui::MenuItem("Actual Size", nullptr))
         {
             viewer.zoom_request = ZoomRequest::ACTUAL_SIZE;
         }
-        if (ImGui::MenuItem("Fit Width", "Ctrl+1"))
+        if (ImGui::MenuItem("Fit Width", nullptr))
         {
             viewer.zoom_request = ZoomRequest::FIT_WIDTH;
         }
-        if (ImGui::MenuItem("Fit Page", "Ctrl+2"))
+        if (ImGui::MenuItem("Fit Page", nullptr))
         {
             viewer.zoom_request = ZoomRequest::FIT_PAGE;
         }
@@ -1530,18 +1551,6 @@ static void handle_shortcuts()
     {
         viewer.zoom_request = ZoomRequest::STEP_OUT;
     }
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_0))
-    {
-        viewer.zoom_request = ZoomRequest::ACTUAL_SIZE;
-    }
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_1))
-    {
-        viewer.zoom_request = ZoomRequest::FIT_WIDTH;
-    }
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_2))
-    {
-        viewer.zoom_request = ZoomRequest::FIT_PAGE;
-    }
 
     int count = (int)viewer.document.pages.size();
     if (ImGui::IsKeyPressed(ImGuiKey_PageDown) && viewer.current_page + 1 < count)
@@ -1809,7 +1818,9 @@ static bool save_file_dialog(std::string& path)
 // [--test-resize handle dx dy]
 // [--test-save-stamp] [--save-as out.pdf] [--test-soak seconds] [--test-signature]
 // [--theme name] [--test-settings] [--test-collapse] [--test-close-others] [--test-close-all]
-// [--test-tab-list] [--test-hand x y grab]
+// [--test-tab-list] [--test-hand x y grab] [--test-date-ghost x y] [--test-colors]
+// [--test-typing x y text] [--test-stamp-dialog name]
+// [--test-escape]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
 static void read_command_line()
@@ -1823,6 +1834,8 @@ static void read_command_line()
 
     std::vector<std::string> files; // each opens in its own tab; the last is selected
     bool close_others = false;
+    std::vector<std::string> typing; // --test-typing x y text
+    std::string stamp_dialog_name;   // --test-stamp-dialog name
     bool close_all = false;
     int zoom_percent = 0;
     int page_number = 0;
@@ -1921,6 +1934,48 @@ static void read_command_line()
             i += 3;
             continue;
         }
+        if (argument == "--test-date-ghost" && values_follow(arguments, count, i, 2))
+        {
+            std::string values[2];
+            for (int k = 0; k < 2; k++)
+            {
+                utf8_from_wide(arguments[i + 1 + k], values[k]);
+            }
+            tools_select(gui.tools, Tool::DATE);
+            gui.test_mouse = true;
+            gui.test_mouse_x = (float)atof(values[0].c_str());
+            gui.test_mouse_y = (float)atof(values[1].c_str());
+            i += 2;
+            continue;
+        }
+        if (argument == "--test-typing" && values_follow(arguments, count, i, 3))
+        {
+            typing.clear();
+            for (int k = 1; k <= 3; k++)
+            {
+                std::string value;
+                utf8_from_wide(arguments[i + k], value);
+                typing.push_back(value);
+            }
+            i += 3;
+            continue;
+        }
+        if (argument == "--test-stamp-dialog" && values_follow(arguments, count, i, 1))
+        {
+            utf8_from_wide(arguments[i + 1], stamp_dialog_name);
+            i++;
+            continue;
+        }
+        if (argument == "--test-escape")
+        {
+            gui.test_escape = true;
+            continue;
+        }
+        if (argument == "--test-colors")
+        {
+            gui.tools.open_colors = true;
+            continue;
+        }
         if (argument == "--test-tab-list")
         {
             gui.open_tab_list = true;
@@ -1946,7 +2001,7 @@ static void read_command_line()
             // For this run only; the settings file keeps its theme.
             std::string key;
             utf8_from_wide(arguments[i + 1], key);
-            Theme theme = Theme::GRAPHITE;
+            Theme theme = Theme::MATSURI;
             if (theme_from_key(key, theme))
             {
                 gui.tools.theme_request = (int)theme;
@@ -2154,6 +2209,25 @@ static void read_command_line()
         log_error("test: can't save to %s", save_as.c_str());
     }
 
+    // "Save as stamp" asking for a name, with this one typed in (not saved).
+    if (!stamp_dialog_name.empty() && editor_save_selection_as_stamp(*tab, gui.tools))
+    {
+        snprintf(gui.tools.stamp_name, sizeof(gui.tools.stamp_name), "%s",
+                 stamp_dialog_name.c_str());
+    }
+
+    // Text being typed, not yet placed, as the Text tool leaves it before Enter.
+    if (typing.size() == 3)
+    {
+        tools_select(gui.tools, Tool::TEXT);
+        tab->typing = true;
+        tab->typing_focus = true;
+        tab->typing_page = 0;
+        tab->typing_x = atof(typing[0].c_str());
+        tab->typing_y = atof(typing[1].c_str());
+        snprintf(tab->typing_text, sizeof(tab->typing_text), "%s", typing[2].c_str());
+    }
+
     // Last, so markups placed above make the tab unsaved and its question shows.
     if (close_others)
     {
@@ -2239,7 +2313,8 @@ static void soak_step()
     }
     if (frame % SOAK_STAMP_FRAMES == 0)
     {
-        editor_place_stamp(*tab, gui.tools, frame / SOAK_STAMP_FRAMES % 2, 0,
+        int stamps = std::max((int)gui.tools.stamps.size(), 1);
+        editor_place_stamp(*tab, gui.tools, frame / SOAK_STAMP_FRAMES % stamps, 0,
                            (double)(50 + frame % 400), (double)(50 + frame % 300));
     }
     // Delete what the soak placed: only when everything selected is new.

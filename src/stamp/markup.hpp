@@ -77,6 +77,11 @@ bool markup_load_font(FontFiles& files, PdfFont& font);
 // Sets a text markup's width and height from its text and font size.
 void markup_fit_text(Markup& markup, const PdfFont& font);
 
+// Where a text markup's text sits in its box, in points: from the box's left edge to the first
+// letter, and from the box's top to the baseline.
+double markup_text_left(const Markup& markup);
+double markup_text_baseline(const Markup& markup);
+
 // Sets an ink or line markup's box to the bounds of its strokes (plus half the line width),
 // moving the strokes so the box starts at (x, y).
 void markup_fit_strokes(Markup& markup);

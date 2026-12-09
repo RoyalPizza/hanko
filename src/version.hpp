@@ -4,10 +4,11 @@
 // (app.rc). Kept to plain defines so rc.exe can read this file too.
 
 #define APP_NAME_TEXT "Hanko"
+#define APP_COMPANY_TEXT "RoyalPizza"
 #define VERSION_MAJOR 0
-#define VERSION_MINOR 11
+#define VERSION_MINOR 12
 #define VERSION_PATCH 0
-#define VERSION_TEXT "0.11.0"
+#define VERSION_TEXT "0.12.0"
 
 // Resource ids (app.rc, gui.rc).
 #define RESOURCE_APP_ICON 1

@@ -26,7 +26,7 @@ struct Stamp
 // The stamps file in the app's AppData folder.
 std::string stamps_path();
 
-// The stamps used when there is no file yet: Date and Check mark.
+// The stamps used when there is no file yet: a check mark. (Dates have the Date tool.)
 void stamps_default(std::vector<Stamp>& stamps);
 
 // Reads stamps from an INI file. Returns false if there are none.
@@ -42,6 +42,14 @@ bool stamps_load(const std::string& path, std::vector<Stamp>& stamps);
 // Writes stamps to path. Snapshots without a file yet are written to the "snapshots" folder
 // next to it first, and get their file name. Logs and returns false on failure.
 bool stamps_save(const std::string& path, std::vector<Stamp>& stamps);
+
+// The index of the first stamp with this name, or -1.
+int stamps_find(const std::vector<Stamp>& stamps, const std::string& name);
+
+// Puts the stamp in the list: in place of the first one with its name (same position, so the
+// same number key), or at the end. Returns its index. Markups already placed from the old one
+// are copies in their documents and don't change.
+size_t stamps_put(std::vector<Stamp>& stamps, const Stamp& stamp);
 
 // text with {date}, {time} and {author} filled in for the moment when.
 std::string stamp_fill_text(const std::string& text, const Settings& settings, time_t when);

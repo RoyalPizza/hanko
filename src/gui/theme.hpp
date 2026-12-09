@@ -10,10 +10,10 @@
 
 enum class Theme
 {
-    GRAPHITE, // neutral dark, blue accent (the default)
+    MATSURI,  // festival night: navy, bright colours, every tool its own colour, rings (default)
+    GRAPHITE, // neutral dark, blue accent
     DAYLIGHT, // light grey, like Windows 11 apps, blue accent
     WASHI,    // warm paper, the seal's red as accent
-    MATSURI,  // festival night: navy, bright colours, every tool its own colour, rings
     CLASSIC,  // Dear ImGui's dark style, the look before themes
 };
 

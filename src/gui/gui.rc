@@ -1,7 +1,8 @@
 // Resources for hanko.exe: the shared icon, version info and manifest, plus the toolbar icon
 // font (third-party/fontawesome, SIL OFL 1.1), so the exe needs no files next to it.
 
-#define APP_DESCRIPTION "Hanko PDF stamps"
+// Shown by Windows as the app's name (Task Manager, Open with).
+#define APP_DESCRIPTION "Hanko"
 #define APP_FILE_NAME "hanko.exe"
 
 #include "app.rc"

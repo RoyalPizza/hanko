@@ -11,7 +11,7 @@ struct Settings
 {
     std::string author;                   // written as /T on every markup
     std::string date_format = "M-D-YYYY"; // tokens: YYYY YY MM M DD D
-    std::string theme = "graphite";       // the viewer's look, by its key (gui/theme.hpp)
+    std::string theme = "matsuri";        // the viewer's look, by its key (gui/theme.hpp)
     bool stamps_panel_collapsed = false;  // the stamps panel folded to a strip
 };
 

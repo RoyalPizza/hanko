@@ -35,6 +35,31 @@ struct Palette
 
 // Indexed by Theme. CLASSIC keeps Dear ImGui's dark style; only its viewer colours are used.
 constexpr Palette PALETTES[THEME_COUNT] = {
+    { .name = "Matsuri",
+      .key = "matsuri",
+      .window = 0x1E2235,
+      .panel = 0x262B42,
+      .title_bar = 0x161A2B,
+      .frame = 0x323856,
+      .frame_hover = 0x3D4466,
+      .border = 0x3A4062,
+      .text = 0xF6EEDF,
+      .text_disabled = 0x8D93B0,
+      .accent = 0xFF5A3C,
+      .accent_soft = 0x5B3048,
+      .viewer = 0x2A2F4A,
+      .tab = 0x363D63,
+      .tab_selected = 0x505A8F,
+      .hint = 0xC9CCE0,
+      .shadow_alpha = 140,
+      .rounding = 8.0f,
+      .pattern = ThemePattern::SHIPPO,
+      .pattern_color = 0x353B5C,
+      .pattern_accent = 0xFFB627,
+      .tools = { 0xFF5A3C, 0xFFB627, 0xFFE14D, 0x6BD68A, 0x35C9C9, 0x5B8DEF, 0xB57BFF },
+      .tool_active_text = 0x1E2235,
+      .font = ThemeFont::TEXTBOOK,
+      .title = "判子" },
     { .name = "Graphite",
       .key = "graphite",
       .window = 0x202020,
@@ -85,31 +110,6 @@ constexpr Palette PALETTES[THEME_COUNT] = {
       .hint = 0x7A6F62,
       .shadow_alpha = 50,
       .rounding = 4.0f },
-    { .name = "Matsuri",
-      .key = "matsuri",
-      .window = 0x1E2235,
-      .panel = 0x262B42,
-      .title_bar = 0x161A2B,
-      .frame = 0x323856,
-      .frame_hover = 0x3D4466,
-      .border = 0x3A4062,
-      .text = 0xF6EEDF,
-      .text_disabled = 0x8D93B0,
-      .accent = 0xFF5A3C,
-      .accent_soft = 0x5B3048,
-      .viewer = 0x2A2F4A,
-      .tab = 0x363D63,
-      .tab_selected = 0x505A8F,
-      .hint = 0xC9CCE0,
-      .shadow_alpha = 140,
-      .rounding = 8.0f,
-      .pattern = ThemePattern::SHIPPO,
-      .pattern_color = 0x353B5C,
-      .pattern_accent = 0xFFB627,
-      .tools = { 0xFF5A3C, 0xFFB627, 0xFFE14D, 0x6BD68A, 0x35C9C9, 0x5B8DEF, 0xB57BFF },
-      .tool_active_text = 0x1E2235,
-      .font = ThemeFont::TEXTBOOK,
-      .title = "判子" },
     { .name = "Classic",
       .key = "classic",
       .viewer = 0x46464A,
@@ -133,7 +133,7 @@ constexpr float SHIPPO_STEP = 30.0f;
 constexpr float SHIPPO_DOT = 2.5f;
 constexpr float SHIPPO_LINE = 1.5f;
 
-static Theme current = Theme::GRAPHITE;
+static Theme current = Theme::MATSURI;
 static ThemeColors colors;
 
 static void apply_palette(const Palette& palette, ImGuiStyle& style);

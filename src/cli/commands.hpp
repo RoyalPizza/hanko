@@ -32,5 +32,10 @@ int command_stamp(const std::vector<std::string>& arguments);
 // snapshot stamp, its top-left corner at (x, y) of the page.
 int command_snapshot(const std::vector<std::string>& arguments);
 
+// save-stamp <file.pdf> <page> <name> <annotation number>...: the markups (text, ink, lines)
+// with those object numbers on the page become one stamp in the stamps file, as "Save as
+// stamp" in the viewer does. A stamp with the same name is replaced. The PDF isn't changed.
+int command_save_stamp(const std::vector<std::string>& arguments);
+
 // test: runs the built-in tests.
 int command_test(const std::vector<std::string>& arguments);

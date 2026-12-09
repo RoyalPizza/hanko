@@ -9,6 +9,7 @@
 
 #include "imgui.h"
 
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <ctime>
@@ -22,9 +23,12 @@ constexpr ImU32 HOVER_COLOR = IM_COL32(80, 150, 255, 160);
 constexpr ImU32 SELECTED_COLOR = IM_COL32(30, 110, 255, 255);
 constexpr ImU32 READ_ONLY_COLOR = IM_COL32(230, 150, 30, 255);
 constexpr const char* CONTEXT_MENU = "markup menu";
-constexpr double PEN_STEP = 0.5;        // display points between recorded pen points
-constexpr double MIN_LINE_LENGTH = 1.0; // display points
-constexpr float TYPING_WIDTH = 260.0f;
+constexpr double PEN_STEP = 0.5;               // display points between recorded pen points
+constexpr double MIN_LINE_LENGTH = 1.0;        // display points
+constexpr const char* TYPING_EMPTY_TEXT = "M"; // the box's size before anything is typed
+constexpr float TYPING_SPARE_EMS = 2.0f;       // room for the next letters, in font sizes
+constexpr const char* TYPING_MEASURE_TEXT = "Hamburgefonstiv";
+constexpr float TYPING_MEASURE_SIZE = 100.0f;
 constexpr float GHOST_ALPHA = 0.6f;
 constexpr float PROPERTIES_LABEL_WIDTH = 80.0f;  // at 100% display scale
 constexpr float PROPERTIES_VALUE_WIDTH = 240.0f; // long text wraps at this width
@@ -61,6 +65,9 @@ static void add_new_markup(DocumentTab& tab, const Markup& markup);
 static void handle_tool(DocumentTab& tab, Tools& tools, int hovered);
 static void draw_tool_feedback(DocumentTab& tab, Tools& tools);
 static void finish_typing(DocumentTab& tab, Tools& tools);
+static void draw_date_ghost(const Tools& tools, ImDrawList* draw, float scale);
+static void draw_typing_field(DocumentTab& tab, Tools& tools, ImDrawList* draw, float scale);
+static float typing_font_ratio(Tools& tools);
 static void handle_snapshot_tool(DocumentTab& tab, Tools& tools, bool clicked, size_t page,
                                  double x, double y);
 static const char* markup_kind_name(MarkupKind kind);
@@ -179,9 +186,18 @@ void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device)
         stop_dragging(tab);
         handle_tool(tab, tools, hovered);
     }
+    // Another tool picked while typing places the text; Escape drops it.
     if (tools.tool != Tool::TEXT && tab.typing)
     {
-        finish_typing(tab, tools);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        {
+            tab.typing = false;
+            tab.typing_text[0] = '\0';
+        }
+        else
+        {
+            finish_typing(tab, tools);
+        }
     }
     if (tab.drawing && tools.tool != tab.drawing_tool)
     {
@@ -1517,30 +1533,7 @@ static void draw_tool_feedback(DocumentTab& tab, Tools& tools)
 
     if (tab.typing && tools.tool == Tool::TEXT)
     {
-        float corner_x = 0.0f;
-        float corner_y = 0.0f;
-        viewer_page_corner(viewer, tab.typing_page, corner_x, corner_y);
-        float height = ImGui::GetFrameHeight();
-        ImGui::SetCursorScreenPos(ImVec2(corner_x + (float)tab.typing_x * scale,
-                                         corner_y + (float)tab.typing_y * scale - height / 2.0f));
-        if (tab.typing_focus)
-        {
-            ImGui::SetKeyboardFocusHere();
-            tab.typing_focus = false;
-        }
-        ImGui::SetNextItemWidth(TYPING_WIDTH * ImGui::GetStyle().FontScaleDpi);
-        bool enter = ImGui::InputTextWithHint("##typing", "Type, then Enter", tab.typing_text,
-                                              sizeof(tab.typing_text),
-                                              ImGuiInputTextFlags_EnterReturnsTrue);
-        if (enter)
-        {
-            finish_typing(tab, tools);
-        }
-        else if (ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-        {
-            tab.typing = false;
-            tab.typing_text[0] = '\0';
-        }
+        draw_typing_field(tab, tools, draw, scale);
     }
 
     if (tab.drawing && tab.drawing_tool == Tool::SNAPSHOT && tab.drawing_points.size() == 2)
@@ -1571,6 +1564,11 @@ static void draw_tool_feedback(DocumentTab& tab, Tools& tools)
                           thickness > 1.0f ? thickness : 1.0f);
     }
 
+    if (viewer_mouse_in_pages(viewer))
+    {
+        draw_date_ghost(tools, draw, scale);
+    }
+
     // The stamp follows the mouse until it is placed.
     bool stamp_ready = tools.tool == Tool::STAMP && tools.stamp_index >= 0 &&
                        tools.stamp_index < (int)tools.previews.size() &&
@@ -1590,6 +1588,117 @@ static void draw_tool_feedback(DocumentTab& tab, Tools& tools)
                            ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * GHOST_ALPHA)));
         }
     }
+}
+
+// The text being typed, drawn as it will be placed: the markups' font at the toolbar's size and
+// colour, at the zoom, on the baseline the placed text will have; no field around it, only a
+// thin outline of its box. Enter places it, Escape drops it.
+static void draw_typing_field(DocumentTab& tab, Tools& tools, ImDrawList* draw, float scale)
+{
+    float corner_x = 0.0f;
+    float corner_y = 0.0f;
+    viewer_page_corner(tab.viewer, tab.typing_page, corner_x, corner_y);
+
+    // The box the text will get, as editor_place_text lays it out.
+    Markup box;
+    box.kind = MarkupKind::TEXT;
+    box.text = tab.typing_text[0] != '\0' ? tab.typing_text : TYPING_EMPTY_TEXT;
+    box.font_size = tools.text_size;
+    markup_fit_text(box, tools.font);
+    float left = corner_x + (float)tab.typing_x * scale;
+    float top = corner_y + (float)(tab.typing_y - box.height / 2.0) * scale;
+    draw->AddRect(ImVec2(left, top),
+                  ImVec2(left + (float)box.width * scale, top + (float)box.height * scale),
+                  HOVER_COLOR);
+
+    ImGuiStyle& style = ImGui::GetStyle();
+    float ratio = typing_font_ratio(tools);
+    float pixels = (float)tools.text_size * scale * (ratio > 0.0f ? ratio : 1.0f);
+    ImFont* font = tools.typing_font != nullptr ? tools.typing_font : ImGui::GetFont();
+    ImGui::PushFont(font, pixels / (style.FontScaleMain * style.FontScaleDpi));
+    float ascent = ImGui::GetFontBaked()->Ascent;
+    ImGui::SetCursorScreenPos(ImVec2(left + (float)markup_text_left(box) * scale,
+                                     top + (float)markup_text_baseline(box) * scale - ascent));
+
+    ImU32 color = ImGui::ColorConvertFloat4ToU32(
+        ImVec4((float)tools.color.r, (float)tools.color.g, (float)tools.color.b, 1.0f));
+    ImVec4 clear(0.0f, 0.0f, 0.0f, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, clear);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, clear);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, clear);
+    ImGui::PushStyleColor(ImGuiCol_Text, color);
+    ImGui::PushStyleColor(ImGuiCol_InputTextCursor, color);
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, clear); // the box outline is enough
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    if (tab.typing_focus)
+    {
+        ImGui::SetKeyboardFocusHere();
+        tab.typing_focus = false;
+    }
+    // Wide enough for the text and the next letters, so it doesn't scroll sideways.
+    float width = ImGui::CalcTextSize(tab.typing_text).x + pixels * TYPING_SPARE_EMS;
+    ImGui::SetNextItemWidth(width);
+    bool enter =
+        ImGui::InputTextWithHint("##typing", "Type, then Enter", tab.typing_text,
+                                 sizeof(tab.typing_text), ImGuiInputTextFlags_EnterReturnsTrue);
+    bool escaped = ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(6);
+    ImGui::PopFont();
+
+    if (enter)
+    {
+        finish_typing(tab, tools);
+    }
+    else if (escaped)
+    {
+        // Dropped, and back to Select like Escape with any other tool.
+        tab.typing = false;
+        tab.typing_text[0] = '\0';
+        tools_select(tools, Tool::SELECT);
+    }
+}
+
+// Dear ImGui's size for the typing font per point of PDF font size, measured once from the
+// same text in both: ImGui sizes a font by its ascent plus descent, PDF by its em.
+static float typing_font_ratio(Tools& tools)
+{
+    if (tools.typing_font_ratio > 0.0f || tools.typing_font == nullptr || !tools.font_loaded)
+    {
+        return tools.typing_font_ratio;
+    }
+    Markup sample;
+    sample.kind = MarkupKind::TEXT;
+    sample.text = TYPING_MEASURE_TEXT;
+    sample.font_size = TYPING_MEASURE_SIZE;
+    markup_fit_text(sample, tools.font);
+    double pdf_width = sample.width - 2.0 * markup_text_left(sample);
+    ImVec2 imgui_size =
+        tools.typing_font->CalcTextSizeA(TYPING_MEASURE_SIZE, FLT_MAX, 0.0f, TYPING_MEASURE_TEXT);
+    if (imgui_size.x > 0.0f && pdf_width > 0.0)
+    {
+        tools.typing_font_ratio = (float)(pdf_width / imgui_size.x);
+    }
+    return tools.typing_font_ratio;
+}
+
+// The Date tool's ghost: today's date where a click would put it.
+static void draw_date_ghost(const Tools& tools, ImDrawList* draw, float scale)
+{
+    const Texture& preview = tools.date_preview;
+    if (tools.tool != Tool::DATE || preview.view == nullptr || tools.date_preview_scale <= 0.0)
+    {
+        return;
+    }
+    float to_screen = scale / (float)tools.date_preview_scale;
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    ImVec2 min(mouse.x + tools.date_preview_x * to_screen,
+               mouse.y + tools.date_preview_y * to_screen);
+    ImVec2 max(min.x + (float)preview.width * to_screen,
+               min.y + (float)preview.height * to_screen);
+    draw->AddImage((ImTextureID)(intptr_t)preview.view, min, max, ImVec2(0, 0), ImVec2(1, 1),
+                   IM_COL32(255, 255, 255, (int)(255 * GHOST_ALPHA)));
 }
 
 // The typed text becomes a markup (nothing if it is empty): its left edge at the click,

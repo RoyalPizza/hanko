@@ -213,6 +213,30 @@ end to end) and a soak mode.
       hand-back-fist, white with a dark edge), instead of Windows' pointing finger;
       `--test-hand x y grab`
 - [x] Merged into main; released as v0.11.0
+- [x] Matsuri is the default theme (owner likes it most); first in the Settings list
+- [x] Zoom keys: only Ctrl+= / Ctrl+- (Ctrl+0/1/2 removed, owner)
+- [x] CLI `save-stamp <file> <page> <name> <annotation numbers...>`: markups from a file become
+      a stamp in the stamps file (as Save as stamp does); same name replaces
+- [x] FreeText colour read from /DS (CSS color:#RRGGBB) over /DA: Bluebeam writes black in /DA
+- [x] No Date stamp by default (the Date tool does it); removed from the owner's stamps too
+- [x] Date tool shows today's date as a ghost under the mouse (texture from markup_draw, so it
+      is exactly what gets placed); `--test-date-ghost x y`
+- [x] Colour: a swatch that opens 8 basic colours (Blue, Black, Red, Green, Orange, Purple,
+      Teal, Grey) instead of the full picker; `--test-colors`
+- [x] Typing new text shows it as it will be placed: Arial loaded in ImGui at the text size
+      times the zoom (ImGui sizes fonts by ascent+descent, so the size is scaled by a ratio
+      measured once against the PDF font), the toolbar colour, on the placed text's baseline,
+      no field background, a thin outline. Size and colour apply while typing.
+      `--test-typing x y text`
+- [x] Saving a stamp under an existing name replaces it in place (same position and key);
+      Save as stamp and the signature pad say so and show Replace. Placed stamps are copies
+      and never change. stamps_find / stamps_put; `--test-stamp-dialog name`
+- [x] Escape goes back to Select from every tool, also while typing text (the text is dropped,
+      never placed, even if the field had lost the keyboard); `--test-escape`
+- [x] Windows identity: the viewer's file description is "Hanko" (Task Manager, Open with);
+      its own taskbar app id "RoyalPizza.Hanko" (SetCurrentProcessExplicitAppUserModelID), so
+      pins don't depend on the exe's path; company name "RoyalPizza" in the version info. Not done yet (owner's choice): registering for
+      "Open with" / default PDF app.
 - [ ] Owner: try the themes on real files
 
 ## Notes
@@ -465,3 +489,6 @@ Things learned while doing the tasks above.
   the text's corner. ImGui drops glyphs outside the clip rectangle before that, and a
   cpu_fine_clip_rect is only intersected with the current one, so the text is drawn inside its
   own PushClipRect(..., false) that covers it both level and turned.
+- Owner's stamps (2026-12-09): his initials and signature, the other person's, and four
+  Node text stamps, saved into %APPDATA%\Hanko\stamps.ini with `save-stamp` from the work
+  sample and by hand. Sample details stay out of this public repo.

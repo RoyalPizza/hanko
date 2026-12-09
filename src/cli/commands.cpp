@@ -439,6 +439,80 @@ int command_snapshot(const std::vector<std::string>& arguments)
     return EXIT_OK;
 }
 
+int command_save_stamp(const std::vector<std::string>& arguments)
+{
+    if (arguments.size() < 4)
+    {
+        log_error("usage: hanko-cli save-stamp <file.pdf> <page> <name> <annotation number>...");
+        return EXIT_FAILED;
+    }
+
+    PdfDocument document;
+    if (!pdf_document_open(arguments[0], document))
+    {
+        return EXIT_FAILED;
+    }
+    size_t page_index = 0;
+    if (!parse_page_number(document, arguments[1], page_index))
+    {
+        return EXIT_FAILED;
+    }
+    const std::string& name = arguments[2];
+
+    // The markups, in the order given.
+    std::vector<PdfAnnotation> annotations;
+    pdf_page_annotations(document, page_index, annotations);
+    std::vector<Markup> markups;
+    for (size_t i = 3; i < arguments.size(); i++)
+    {
+        int64_t number = 0;
+        if (!parse_number(arguments[i], number))
+        {
+            log_error("not an annotation number: %s", arguments[i].c_str());
+            return EXIT_FAILED;
+        }
+        const PdfAnnotation* found = nullptr;
+        for (const PdfAnnotation& annotation : annotations)
+        {
+            if (annotation.number == number)
+            {
+                found = &annotation;
+            }
+        }
+        Markup markup;
+        if (found == nullptr ||
+            !markup_from_annotation(document, page_index, *found->object, markup))
+        {
+            log_error("annotation %lld isn't a text, ink or line markup on page %zu",
+                      (long long)number, page_index + 1);
+            return EXIT_FAILED;
+        }
+        markups.push_back(markup);
+    }
+
+    Settings settings;
+    settings_load(settings_path(), settings);
+    Stamp stamp;
+    stamp_from_markups(name, markups, settings, time(nullptr), stamp);
+
+    // Into the stamps file (the defaults if there is none yet), replacing one of the same name.
+    std::vector<Stamp> stamps;
+    if (!stamps_load(stamps_path(), stamps))
+    {
+        stamps_default(stamps);
+    }
+    bool replaced = stamps_find(stamps, name) >= 0;
+    stamps_put(stamps, stamp);
+    if (!stamps_save(stamps_path(), stamps))
+    {
+        return EXIT_FAILED;
+    }
+
+    log_output("%s stamp \"%s\" (%zu markups) in %s", replaced ? "replaced" : "saved",
+               name.c_str(), markups.size(), stamps_path().c_str());
+    return EXIT_OK;
+}
+
 int command_test(const std::vector<std::string>& arguments)
 {
     if (!arguments.empty())

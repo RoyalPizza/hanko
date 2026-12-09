@@ -15,6 +15,25 @@
 // The sample's markup blue (#0255D6).
 constexpr Color DEFAULT_COLOR = { 2.0 / 255.0, 85.0 / 255.0, 214.0 / 255.0 };
 constexpr int STAMP_KEYS = 9;
+constexpr const char* COLOR_POPUP = "colours";
+
+// The colours new markups can have. Blue first: the markup blue of the sample.
+struct BasicColor
+{
+    const char* name;
+    Color color;
+};
+constexpr BasicColor BASIC_COLORS[] = {
+    { "Blue", DEFAULT_COLOR },
+    { "Black", { 0.0, 0.0, 0.0 } },
+    { "Red", { 211.0 / 255.0, 47.0 / 255.0, 47.0 / 255.0 } },
+    { "Green", { 46.0 / 255.0, 125.0 / 255.0, 50.0 / 255.0 } },
+    { "Orange", { 239.0 / 255.0, 108.0 / 255.0, 0.0 } },
+    { "Purple", { 123.0 / 255.0, 31.0 / 255.0, 162.0 / 255.0 } },
+    { "Teal", { 0.0, 131.0 / 255.0, 143.0 / 255.0 } },
+    { "Grey", { 117.0 / 255.0, 117.0 / 255.0, 117.0 / 255.0 } },
+};
+constexpr int BASIC_COLOR_COUNT = (int)(sizeof(BASIC_COLORS) / sizeof(BASIC_COLORS[0]));
 constexpr float PREVIEW_POINTS_SCALE = 1.5f; // preview pixels per point, before monitor scale
 constexpr float PREVIEW_MAX_WIDTH = 190.0f;
 constexpr float PREVIEW_MAX_HEIGHT = 80.0f;
@@ -64,9 +83,11 @@ constexpr int TOOL_BUTTON_COUNT = (int)(sizeof(TOOL_BUTTONS) / sizeof(TOOL_BUTTO
 static_assert(TOOL_BUTTON_COUNT == THEME_TOOL_COLORS, "a theme colour for every tool");
 
 static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale);
+static void update_date_preview(Tools& tools, ID3D11Device* device, double scale);
 static void draw_collapsed_panel(Tools& tools);
 static void set_panel_collapsed(Tools& tools, bool collapsed);
 static bool panel_button(const char* icon, const char* tooltip);
+static bool draw_replace_note(const Tools& tools, const char* name);
 static void draw_signature_dialog(Tools& tools);
 static void draw_signature_pad(Tools& tools);
 static void copy_text(char* buffer, size_t size, const std::string& text);
@@ -94,6 +115,8 @@ void tools_shutdown(Tools& tools)
         texture_destroy(preview);
     }
     tools.previews.clear();
+    texture_destroy(tools.date_preview);
+    tools.date_preview_key.clear();
 }
 
 void tools_select(Tools& tools, Tool tool)
@@ -161,12 +184,41 @@ void tools_draw_toolbar(Tools& tools)
 
 void tools_draw_options(Tools& tools)
 {
-    float color[3] = { (float)tools.color.r, (float)tools.color.g, (float)tools.color.b };
-    if (ImGui::ColorEdit3("##color", color, ImGuiColorEditFlags_NoInputs))
+    // The colour: a swatch that opens a row of basic colours.
+    ImVec4 current((float)tools.color.r, (float)tools.color.g, (float)tools.color.b, 1.0f);
+    float swatch = ImGui::GetFrameHeight();
+    if (ImGui::ColorButton("##color", current, ImGuiColorEditFlags_NoTooltip,
+                           ImVec2(swatch, swatch)) ||
+        tools.open_colors)
     {
-        tools.color = { color[0], color[1], color[2] };
+        ImGui::OpenPopup(COLOR_POPUP);
+        tools.open_colors = false;
     }
     ImGui::SetItemTooltip("Colour of new markups");
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y),
+                            ImGuiCond_Appearing);
+    if (ImGui::BeginPopup(COLOR_POPUP))
+    {
+        for (int i = 0; i < BASIC_COLOR_COUNT; i++)
+        {
+            const BasicColor& basic = BASIC_COLORS[i];
+            ImVec4 value((float)basic.color.r, (float)basic.color.g, (float)basic.color.b, 1.0f);
+            if (i > 0)
+            {
+                ImGui::SameLine();
+            }
+            ImGui::PushID(i);
+            if (ImGui::ColorButton(basic.name, value, ImGuiColorEditFlags_NoTooltip,
+                                   ImVec2(swatch, swatch)))
+            {
+                tools.color = basic.color;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SetItemTooltip("%s", basic.name);
+            ImGui::PopID();
+        }
+        ImGui::EndPopup();
+    }
     ImGui::SameLine();
 
     float scale = ImGui::GetStyle().FontScaleDpi;
@@ -224,6 +276,7 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
     {
         rebuild_previews(tools, device, scale);
     }
+    update_date_preview(tools, device, scale);
     if (tools.settings.stamps_panel_collapsed)
     {
         draw_collapsed_panel(tools);
@@ -407,15 +460,16 @@ void tools_draw_dialogs(Tools& tools)
         bool enter = ImGui::InputText("Name", tools.stamp_name, sizeof(tools.stamp_name),
                                       ImGuiInputTextFlags_EnterReturnsTrue);
         bool named = tools.stamp_name[0] != '\0';
+        bool replacing = draw_replace_note(tools, tools.stamp_name);
         ImGui::BeginDisabled(!named);
-        bool save = ImGui::Button("Save") || (enter && named);
+        bool save = ImGui::Button(replacing ? "Replace" : "Save") || (enter && named);
         ImGui::EndDisabled();
         if (save)
         {
             Stamp stamp;
             stamp_from_markups(tools.stamp_name, tools.stamp_source, tools.settings, time(nullptr),
                                stamp);
-            tools.stamps.push_back(stamp);
+            stamps_put(tools.stamps, stamp);
             tools.stamps_changed = true;
             tools.stamp_source.clear();
             ImGui::CloseCurrentPopup();
@@ -622,6 +676,18 @@ static bool panel_button(const char* icon, const char* tooltip)
     return clicked;
 }
 
+// Under a stamp name field: if a stamp has that name, says saving replaces it. Returns true then.
+static bool draw_replace_note(const Tools& tools, const char* name)
+{
+    if (name[0] == '\0' || stamps_find(tools.stamps, name) < 0)
+    {
+        return false;
+    }
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextLink),
+                       "Replaces the stamp \"%s\". Things already stamped don't change.", name);
+    return true;
+}
+
 // The "New signature" dialog: the pad, a name, and Save as a stamp.
 static void draw_signature_dialog(Tools& tools)
 {
@@ -649,17 +715,18 @@ static void draw_signature_dialog(Tools& tools)
                                   ImGuiInputTextFlags_EnterReturnsTrue);
 
     bool ready = !tools.signature_strokes.empty() && tools.signature_name[0] != '\0';
+    bool replacing = draw_replace_note(tools, tools.signature_name);
     ImGui::BeginDisabled(!ready);
-    bool save = ImGui::Button("Save as stamp") || (enter && ready);
+    bool save = ImGui::Button(replacing ? "Replace stamp" : "Save as stamp") || (enter && ready);
     ImGui::EndDisabled();
     Stamp stamp;
     if (save && stamp_from_strokes(tools.signature_name, tools.signature_strokes, tools.color,
                                    tools.line_width, stamp))
     {
         // Picked right away, so the next click places it.
-        tools.stamps.push_back(stamp);
+        size_t index = stamps_put(tools.stamps, stamp);
         tools.stamps_changed = true;
-        tools_select_stamp(tools, (int)tools.stamps.size() - 1);
+        tools_select_stamp(tools, (int)index);
         tools.signature_strokes.clear();
         ImGui::CloseCurrentPopup();
     }
@@ -736,6 +803,42 @@ static void draw_signature_pad(Tools& tools)
         draw->AddPolyline(points.data(), (int)points.size(), color, ImDrawFlags_None, width);
     }
     draw->PopClipRect();
+}
+
+// Today's date drawn as the Date tool will place it (toolbar colour and size), for its ghost;
+// made again when any of that changes. The click point is the text's left edge, half way down.
+static void update_date_preview(Tools& tools, ID3D11Device* device, double scale)
+{
+    if (tools.tool != Tool::DATE || !tools.font_loaded)
+    {
+        return;
+    }
+    std::string text = settings_format_date(tools.settings, time(nullptr));
+    char key[MAX_STAMP_TEXT];
+    snprintf(key, sizeof(key), "%s|%g|%g %g %g|%g", text.c_str(), tools.text_size, tools.color.r,
+             tools.color.g, tools.color.b, scale);
+    if (tools.date_preview_key == key)
+    {
+        return;
+    }
+
+    Markup markup;
+    markup.kind = MarkupKind::TEXT;
+    markup.text = text;
+    markup.font_size = tools.text_size;
+    markup.color = tools.color;
+    markup_fit_text(markup, tools.font);
+    markup.x = 0.0;
+    markup.y = -markup.height / 2.0;
+    Bitmap bitmap;
+    IntRect area;
+    markup_draw(markup, tools.font, scale, bitmap, area);
+    texture_destroy(tools.date_preview);
+    texture_create(device, bitmap, tools.date_preview);
+    tools.date_preview_x = (float)area.x0;
+    tools.date_preview_y = (float)area.y0;
+    tools.date_preview_scale = scale;
+    tools.date_preview_key = key;
 }
 
 static void copy_text(char* buffer, size_t size, const std::string& text)

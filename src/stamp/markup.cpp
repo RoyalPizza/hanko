@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 
@@ -33,6 +34,7 @@ constexpr double MAX_COORDINATE = 1.0e7; // points; far beyond any page (PDF's l
 
 static std::string win_ansi_bytes(const std::string& utf8);
 static void read_default_appearance(const std::string& text, Markup& markup);
+static void read_default_style(const std::string& text, Markup& markup);
 static bool read_number_array(PdfDocument& document, const PdfObject* object, double* values,
                               size_t count);
 static double text_width(const PdfFont& font, const std::string& bytes, double size);
@@ -79,6 +81,16 @@ void markup_fit_text(Markup& markup, const PdfFont& font)
     double size = markup.font_size;
     markup.width = text_width(font, win_ansi_bytes(markup.text), size) + 2.0 * TEXT_PADDING * size;
     markup.height = TEXT_HEIGHT * size;
+}
+
+double markup_text_left(const Markup& markup)
+{
+    return TEXT_PADDING * markup.font_size;
+}
+
+double markup_text_baseline(const Markup& markup)
+{
+    return markup.height - TEXT_BASELINE * markup.font_size;
 }
 
 void markup_fit_strokes(Markup& markup)
@@ -266,6 +278,8 @@ bool markup_from_annotation(PdfDocument& document, size_t page_index, const PdfO
         const PdfObject* appearance = pdf_dictionary_get_resolved(document, annotation, "DA");
         read_default_appearance(appearance->type == PdfType::STRING ? appearance->text : "",
                                 markup);
+        const PdfObject* style = pdf_dictionary_get_resolved(document, annotation, "DS");
+        read_default_style(style->type == PdfType::STRING ? style->text : "", markup);
 
         double rect[4];
         if (!read_number_array(document, pdf_dictionary_get(annotation, "Rect"), rect, 4))
@@ -359,6 +373,43 @@ bool markup_from_annotation(PdfDocument& document, size_t page_index, const PdfO
     }
     markup_fit_strokes(markup);
     return true;
+}
+
+// The default style string (ISO 32000-1 §12.7.3.4, CSS declarations such as "font: Helvetica
+// 8pt; color:#0255D6"): its colour wins over /DA's when present. Bluebeam writes black in /DA
+// and the colour the text is shown in here.
+static void read_default_style(const std::string& text, Markup& markup)
+{
+    size_t at = text.find("color:");
+    while (at != std::string::npos && at > 0 && text[at - 1] == '-')
+    {
+        at = text.find("color:", at + 1); // not background-color
+    }
+    if (at == std::string::npos)
+    {
+        return;
+    }
+    size_t hash = text.find_first_not_of(' ', at + 6);
+    if (hash == std::string::npos || text[hash] != '#' || hash + 7 > text.size())
+    {
+        return;
+    }
+    uint32_t value = 0;
+    for (size_t i = hash + 1; i < hash + 7; i++)
+    {
+        char c = text[i];
+        int digit = c >= '0' && c <= '9'   ? c - '0'
+                    : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                    : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                           : -1;
+        if (digit < 0)
+        {
+            return;
+        }
+        value = value * 16 + (uint32_t)digit;
+    }
+    markup.color = { ((value >> 16) & 0xFF) / 255.0, ((value >> 8) & 0xFF) / 255.0,
+                     (value & 0xFF) / 255.0 };
 }
 
 // "r g b rg /Font size Tf" (§12.7.3.3): the colour and size, if present.

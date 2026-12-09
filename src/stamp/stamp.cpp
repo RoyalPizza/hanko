@@ -15,7 +15,6 @@ constexpr const char* SNAPSHOTS_FOLDER = "snapshots\\";
 constexpr int MAX_SNAPSHOT_NAME_TRIES = 1000;
 // The sample's markup blue (#0255D6).
 constexpr Color DEFAULT_COLOR = { 2.0 / 255.0, 85.0 / 255.0, 214.0 / 255.0 };
-constexpr double DEFAULT_TEXT_SIZE = 8.0;
 constexpr double CHECK_SIZE = 14.0;
 constexpr double CHECK_LINE_WIDTH = 1.5;
 
@@ -39,16 +38,6 @@ std::string stamps_path()
 void stamps_default(std::vector<Stamp>& stamps)
 {
     stamps.clear();
-
-    Markup date;
-    date.kind = MarkupKind::TEXT;
-    date.text = "{date}";
-    date.font_size = DEFAULT_TEXT_SIZE;
-    date.color = DEFAULT_COLOR;
-    Stamp date_stamp;
-    date_stamp.name = "Date";
-    date_stamp.markups.push_back(date);
-    stamps.push_back(date_stamp);
 
     Markup check;
     check.kind = MarkupKind::INK;
@@ -241,6 +230,30 @@ bool stamps_save(const std::string& path, std::vector<Stamp>& stamps)
     IniFile file;
     stamps_to_ini(stamps, file);
     return ini_save(path, file);
+}
+
+int stamps_find(const std::vector<Stamp>& stamps, const std::string& name)
+{
+    for (size_t i = 0; i < stamps.size(); i++)
+    {
+        if (stamps[i].name == name)
+        {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+size_t stamps_put(std::vector<Stamp>& stamps, const Stamp& stamp)
+{
+    int index = stamps_find(stamps, stamp.name);
+    if (index >= 0)
+    {
+        stamps[(size_t)index] = stamp;
+        return (size_t)index;
+    }
+    stamps.push_back(stamp);
+    return stamps.size() - 1;
 }
 
 std::string stamp_fill_text(const std::string& text, const Settings& settings, time_t when)

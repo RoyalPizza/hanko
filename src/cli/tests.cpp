@@ -722,9 +722,8 @@ static void test_stamps(TestRun& run)
     std::vector<Stamp> again;
     check(run,
           stamps_from_ini(reread, again) && again.size() == defaults.size() &&
-              again[0].markups[0].text == "{date}" &&
-              again[1].markups[0].kind == MarkupKind::INK &&
-              again[1].markups[0].strokes[0].size() == 3,
+              again[0].name == "Check mark" && again[0].markups[0].kind == MarkupKind::INK &&
+              again[0].markups[0].strokes[0].size() == 3,
           "stamps: round trip of the defaults");
 
     struct tm moment = {};
@@ -745,7 +744,7 @@ static void test_stamps(TestRun& run)
           "stamp text placeholders");
 
     // Settings through the INI file: a theme that was set comes back, a missing one stays.
-    settings.theme = "matsuri";
+    settings.theme = "daylight";
     settings.stamps_panel_collapsed = true;
     IniFile settings_file;
     settings_to_ini(settings, settings_file);
@@ -754,7 +753,7 @@ static void test_stamps(TestRun& run)
     Settings settings_back;
     settings_from_ini(settings_reread, settings_back);
     check(run,
-          settings_back.theme == "matsuri" && settings_back.stamps_panel_collapsed &&
+          settings_back.theme == "daylight" && settings_back.stamps_panel_collapsed &&
               settings_back.author == "Tester" && settings_back.date_format == "YYYY-MM-DD",
           "settings: round trip with the theme and the panel");
     IniFile old_file;
@@ -762,7 +761,7 @@ static void test_stamps(TestRun& run)
     Settings old_settings;
     settings_from_ini(old_file, old_settings);
     check(run,
-          old_settings.theme == "graphite" && !old_settings.stamps_panel_collapsed &&
+          old_settings.theme == "matsuri" && !old_settings.stamps_panel_collapsed &&
               old_settings.author == "A",
           "settings: no theme in the file means the default");
 
@@ -790,10 +789,17 @@ static void test_markup_write(TestRun& run)
     Settings settings;
     settings.author = "Tester";
     time_t when = time(nullptr);
+    Stamp dated;
+    dated.name = "Date";
+    Markup date_text;
+    date_text.kind = MarkupKind::TEXT;
+    date_text.text = "{date}";
+    date_text.font_size = 8.0;
+    dated.markups.push_back(date_text);
     std::vector<Markup> placed;
-    stamp_place(defaults[0], settings, when, 0, 50.0, 25.0, font, placed);
+    stamp_place(dated, settings, when, 0, 50.0, 25.0, font, placed);
     Markup text = placed[0];
-    stamp_place(defaults[1], settings, when, 0, 50.0, 70.0, font, placed);
+    stamp_place(defaults[0], settings, when, 0, 50.0, 70.0, font, placed);
     Markup ink = placed[0];
 
     std::vector<uint8_t> out;
@@ -954,6 +960,22 @@ static void test_lines_and_stamps(TestRun& run)
               std::fabs(text_back.x - text.x) < 0.01,
           "read back: text, size and colour from /DA");
 
+    // Bluebeam's text: black in /DA, the colour it is shown in in /DS.
+    std::string bluebeam = "<< /Type /Annot /Subtype /FreeText /Rect [10 10 60 30] /Contents "
+                           "(Node) /DA (0 0 0 rg /Helv 8 Tf) /DS (font: Helvetica 8pt; "
+                           "background-color:#FFFFFF; color:#0255D6) >>";
+    PdfLexer bluebeam_lexer;
+    pdf_lexer_init(bluebeam_lexer, (const uint8_t*)bluebeam.data(), bluebeam.size(), 0);
+    PdfObject bluebeam_text;
+    Markup bluebeam_back;
+    check(run,
+          pdf_parse_object(bluebeam_lexer, bluebeam_text) &&
+              markup_from_annotation(written, 0, bluebeam_text, bluebeam_back) &&
+              std::fabs(bluebeam_back.color.r - 2.0 / 255.0) < 0.001 &&
+              std::fabs(bluebeam_back.color.b - 214.0 / 255.0) < 0.001 &&
+              std::fabs(bluebeam_back.font_size - 8.0) < 0.001,
+          "read back: text colour from /DS over /DA");
+
     // A stamp from markups: positions relative to their corner, today's date as {date}.
     Settings settings;
     settings.author = "Tester";
@@ -1012,6 +1034,23 @@ static void test_signature_stamp(TestRun& run)
               std::fabs(ink.width - 112.0) < 0.001 && std::fabs(ink.height - 27.0) < 0.001 &&
               std::fabs(ink.strokes[0][0].x - 1.0) < 0.001 && ink.color.b > 0.99,
           "signature: one ink markup at the corner, box around both strokes and the pen");
+
+    // Saving under a name that exists replaces that stamp where it is; a new name goes last.
+    std::vector<Stamp> list;
+    stamps_default(list);
+    Stamp other;
+    other.name = "Other";
+    stamps_put(list, other);
+    size_t old_count = list.size();
+    Stamp again_signature = stamp;
+    again_signature.markups[0].line_width = 3.0;
+    size_t first = stamps_put(list, stamp);
+    size_t second = stamps_put(list, again_signature);
+    check(run,
+          first == old_count && second == first && list.size() == old_count + 1 &&
+              list[first].markups[0].line_width == 3.0 && stamps_find(list, "Other") == 1 &&
+              stamps_find(list, "Missing") == -1,
+          "stamps: same name replaces in place, new name goes last");
 
     IniFile written;
     stamps_to_ini({ stamp }, written);
