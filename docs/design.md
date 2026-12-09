@@ -331,6 +331,18 @@ draws everything it needs.
   to the incremental update with new object numbers.
 - Moves, resizes (appearance stretches) and deletes like other markups.
 
+### Milestone 9: Menus in the title bar
+
+Owner, 2026-12-08: the standard title bar over a separate menu row wastes space. One top row
+instead: the app icon, then the menus, then minimize, maximize and close on the right. No
+"Hanko" text (the icon is enough).
+- The standard title bar is removed (WM_NCCALCSIZE extends the client area over it); Windows
+  still draws the shadow, rounded corners and resize borders.
+- WM_NCHITTEST tells Windows what is where: empty parts of the row are the caption (drag,
+  double-click to maximize, snap), the edges resize, our maximize button is HTMAXBUTTON so
+  Windows 11 shows its snap layouts.
+- Maximized, the row is kept below the part of the frame that sits off-screen.
+
 ### Maybe later: a pure Win32 branch
 
 After the final milestone, the owner may try a branch with the GUI in plain Win32 (no Dear

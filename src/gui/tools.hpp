@@ -63,6 +63,7 @@ struct Tools
     float properties_x = 0.0f;
     float properties_y = 0.0f;
     float properties_pivot_x = 0.0f; // 1: the point is its top-right corner, 0: top-left
+    float properties_rect[4] = {};   // where it was last drawn: x0 y0 x1 y1, screen pixels
 
     bool show_settings = false;
     char author[MAX_STAMP_NAME] = {};

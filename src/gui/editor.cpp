@@ -378,8 +378,16 @@ void editor_draw_properties(DocumentTab& tab, Tools& tools)
                                 ImVec2(tools.properties_pivot_x, 0.0f));
         tools.place_properties = false;
     }
-    if (!ImGui::Begin("Properties", &tools.show_properties,
-                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+    bool expanded =
+        ImGui::Begin("Properties", &tools.show_properties,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+    ImVec2 position = ImGui::GetWindowPos();
+    ImVec2 size = ImGui::GetWindowSize();
+    tools.properties_rect[0] = position.x;
+    tools.properties_rect[1] = position.y;
+    tools.properties_rect[2] = position.x + size.x;
+    tools.properties_rect[3] = position.y + size.y;
+    if (!expanded)
     {
         ImGui::End();
         return;

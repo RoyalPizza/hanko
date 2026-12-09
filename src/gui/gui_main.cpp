@@ -17,6 +17,8 @@
 #include <d3d11.h>
 #include <shellapi.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -43,7 +45,16 @@ constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 10;
 constexpr const char* LOG_FILE_NAME = "hanko.log";
-constexpr int SCREENSHOT_FRAMES = 5; // frames drawn before a --screenshot is taken
+constexpr int SCREENSHOT_FRAMES = 5;         // frames drawn before a --screenshot is taken
+constexpr float WINDOW_BUTTON_WIDTH = 46.0f; // like Windows' caption buttons, at 100%
+constexpr float TOP_RESIZE_BAND = 4.0f;      // pixels at the top that resize, at 100%
+constexpr float MIN_WINDOW_HEIGHT = 300.0f;  // at 100%
+constexpr float WINDOW_GLYPH_SIZE = 10.0f;   // the window buttons' glyphs, at 100%
+constexpr float WINDOW_RESTORE_SHIFT = 0.4f; // restore: offset of the back square, of half
+constexpr float TITLE_ICON_RADIUS = 0.36f;   // of the title row's height
+constexpr ImU32 TITLE_ICON_COLOR = IM_COL32(200, 30, 36, 255); // the seal's red
+constexpr ImU32 WINDOW_BUTTON_HOVER = IM_COL32(255, 255, 255, 30);
+constexpr ImU32 CLOSE_BUTTON_HOVER = IM_COL32(196, 43, 28, 255);
 
 // Handle names for --test-resize.
 struct HandleName
@@ -95,6 +106,18 @@ struct Gui
     float new_dpi_scale = 0.0f;  // set by WM_DPICHANGED, applied before the next frame
     std::string screenshot_path; // --screenshot: save the window after a few frames, then quit
     int frames_drawn = 0;
+
+    // The title row (the menu bar, drawn where the title bar was), in client pixels as of the
+    // last frame, for WM_NCHITTEST: the icon, the end of the menus, the window buttons.
+    float title_height = 0.0f;
+    float title_menus_end = 0.0f;
+    float title_buttons_start = 0.0f;
+    float title_button_width = 0.0f;
+    // The window buttons are Windows' own hit-test codes (HTMINBUTTON, HTMAXBUTTON, HTCLOSE):
+    // they work behind ImGui's dialogs, and the maximize button shows Windows 11's snap
+    // layouts. Their hover and press come as non-client mouse messages; 0 when none.
+    WPARAM hovered_button = 0;
+    WPARAM pressed_button = 0;
 };
 
 static Gui gui;
@@ -111,6 +134,12 @@ static DocumentTab* active_tab();
 static bool any_busy();
 static bool any_unsaved();
 static void draw_menu();
+static void draw_window_buttons();
+static LRESULT title_hit_test(HWND hwnd, LPARAM lparam);
+static LRESULT calculate_client_area(HWND hwnd, WPARAM wparam, LPARAM lparam);
+static bool is_window_button(WPARAM hit);
+static void leave_room_for_taskbar(HWND hwnd, RECT& client);
+static void press_window_button(WPARAM hit);
 static void draw_toolbar();
 static void draw_tabs();
 static void draw_status_bar(float height);
@@ -156,6 +185,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     }
 
     set_window_icons(GetDpiForWindow(gui.hwnd));
+    // The frame changes (WM_NCCALCSIZE drops the title bar): recalculated before showing.
+    SetWindowPos(gui.hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     DragAcceptFiles(gui.hwnd, TRUE);
     ShowWindow(gui.hwnd, show);
     UpdateWindow(gui.hwnd);
@@ -250,6 +282,68 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 
     switch (msg)
     {
+        case WM_NCCALCSIZE:
+            return calculate_client_area(hwnd, wparam, lparam);
+
+        case WM_NCHITTEST:
+            return title_hit_test(hwnd, lparam);
+
+        // The window buttons' mouse messages are non-client ones: hover and click are handled
+        // here (left to DefWindowProc, it would draw old-style buttons over ours).
+        case WM_NCMOUSEMOVE:
+        {
+            bool on_button = is_window_button(wparam);
+            gui.hovered_button = on_button ? wparam : 0;
+            if (gui.pressed_button != gui.hovered_button)
+            {
+                gui.pressed_button = 0;
+            }
+            TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE | TME_NONCLIENT, hwnd, 0 };
+            TrackMouseEvent(&track);
+            break;
+        }
+
+        case WM_NCMOUSELEAVE:
+        case WM_MOUSEMOVE:
+            gui.hovered_button = 0;
+            gui.pressed_button = 0;
+            break;
+
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+            if (is_window_button(wparam))
+            {
+                gui.pressed_button = wparam;
+                return 0;
+            }
+            break;
+
+        case WM_NCLBUTTONUP:
+            if (is_window_button(wparam))
+            {
+                if (gui.pressed_button == wparam)
+                {
+                    press_window_button(wparam);
+                }
+                gui.pressed_button = 0;
+                return 0;
+            }
+            break;
+
+        case WM_GETMINMAXINFO:
+        {
+            // Wide enough for the menus and the window buttons side by side.
+            MINMAXINFO* info = (MINMAXINFO*)lparam;
+            RECT frame = { 0, 0, 0, 0 };
+            AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd));
+            LONG width = (LONG)(gui.title_menus_end + 3.0f * gui.title_button_width) +
+                         (frame.right - frame.left);
+            LONG height = (LONG)(MIN_WINDOW_HEIGHT * gui.dpi_scale);
+            info->ptMinTrackSize.x = std::max(info->ptMinTrackSize.x, width);
+            info->ptMinTrackSize.y = std::max(info->ptMinTrackSize.y, height);
+            return 0;
+        }
+
         case WM_SIZE:
             if (wparam != SIZE_MINIMIZED)
             {
@@ -287,6 +381,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
                          suggested->right - suggested->left, suggested->bottom - suggested->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
             gui.new_dpi_scale = (float)HIWORD(wparam) / (float)USER_DEFAULT_SCREEN_DPI;
+            // Until the next frame lays the title row out again, hit tests use it rescaled.
+            float ratio = gui.new_dpi_scale / gui.dpi_scale;
+            gui.title_height *= ratio;
+            gui.title_menus_end *= ratio;
+            gui.title_button_width *= ratio;
+            gui.title_buttons_start =
+                (float)(suggested->right - suggested->left) - 3.0f * gui.title_button_width;
             set_window_icons(HIWORD(wparam));
             return 0;
         }
@@ -544,12 +645,26 @@ static bool any_unsaved()
     return false;
 }
 
+// The title row: the app icon (a red seal with the stamp, like the exe's icon), the menus,
+// and the window buttons on the right. Empty parts of it drag the window (WM_NCHITTEST).
 static void draw_menu()
 {
     if (!ImGui::BeginMenuBar())
     {
         return;
     }
+
+    float height = ImGui::GetFrameHeight(); // the menu bar's height
+    ImVec2 top_left = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    float icon_size = height;
+    ImVec2 center(top_left.x + icon_size / 2.0f, top_left.y + icon_size / 2.0f);
+    draw->AddCircleFilled(center, icon_size * TITLE_ICON_RADIUS, TITLE_ICON_COLOR);
+    ImVec2 glyph = ImGui::CalcTextSize(ICON_STAMP);
+    draw->AddText(ImVec2(center.x - glyph.x / 2.0f, center.y - glyph.y / 2.0f), IM_COL32_WHITE,
+                  ICON_STAMP);
+    ImGui::Dummy(ImVec2(icon_size, icon_size));
+    gui.title_height = height;
 
     DocumentTab* tab = active_tab();
     bool open = tab != nullptr && tab->viewer.open;
@@ -683,8 +798,223 @@ static void draw_menu()
         }
         ImGui::EndMenu();
     }
+    gui.title_menus_end = ImGui::GetCursorScreenPos().x;
 
+    draw_window_buttons();
     ImGui::EndMenuBar();
+}
+
+// Minimize, maximize (or restore) and close, at the right end of the title row, the size of
+// Windows' own. Only drawn here: Windows reports their clicks (see window_proc).
+static void draw_window_buttons()
+{
+    float height = gui.title_height;
+    float width = WINDOW_BUTTON_WIDTH * gui.dpi_scale;
+    float left = ImGui::GetWindowPos().x;
+    float right = left + ImGui::GetWindowWidth();
+    float top = ImGui::GetWindowPos().y;
+    gui.title_button_width = width;
+    gui.title_buttons_start = std::max(right - 3.0f * width, gui.title_menus_end);
+
+    bool maximized = IsZoomed(gui.hwnd) != 0;
+    const WPARAM codes[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(ImVec2(left, top), ImVec2(right, top + height), false);
+    ImU32 color = ImGui::GetColorU32(ImGuiCol_Text);
+    float half = WINDOW_GLYPH_SIZE * gui.dpi_scale / 2.0f;
+    float thickness = std::fmax(1.0f, gui.dpi_scale);
+    for (int i = 0; i < 3; i++)
+    {
+        ImVec2 min(gui.title_buttons_start + (float)i * width, top);
+        ImVec2 max(min.x + width, top + height);
+        if (gui.hovered_button == codes[i])
+        {
+            ImU32 hover = codes[i] == HTCLOSE ? CLOSE_BUTTON_HOVER : WINDOW_BUTTON_HOVER;
+            draw->AddRectFilled(min, max, hover);
+        }
+
+        // Thin line glyphs like Windows' own: a dash, a square (two when maximized), an X.
+        float x = std::floor((min.x + max.x) / 2.0f) + 0.5f;
+        float y = std::floor((min.y + max.y) / 2.0f) + 0.5f;
+        if (i == 0)
+        {
+            draw->AddLine(ImVec2(x - half, y), ImVec2(x + half, y), color, thickness);
+        }
+        else if (i == 1 && !maximized)
+        {
+            draw->AddRect(ImVec2(x - half, y - half), ImVec2(x + half, y + half), color, 0.0f, 0,
+                          thickness);
+        }
+        else if (i == 1)
+        {
+            float shift = half * WINDOW_RESTORE_SHIFT;
+            draw->AddRect(ImVec2(x - half, y - half + shift), ImVec2(x + half - shift, y + half),
+                          color, 0.0f, 0, thickness);
+            draw->AddLine(ImVec2(x - half + shift, y - half + shift),
+                          ImVec2(x - half + shift, y - half), color, thickness);
+            draw->AddLine(ImVec2(x - half + shift, y - half), ImVec2(x + half, y - half), color,
+                          thickness);
+            draw->AddLine(ImVec2(x + half, y - half), ImVec2(x + half, y + half - shift), color,
+                          thickness);
+            draw->AddLine(ImVec2(x + half, y + half - shift),
+                          ImVec2(x + half - shift, y + half - shift), color, thickness);
+        }
+        else
+        {
+            draw->AddLine(ImVec2(x - half, y - half), ImVec2(x + half, y + half), color,
+                          thickness);
+            draw->AddLine(ImVec2(x - half, y + half), ImVec2(x + half, y - half), color,
+                          thickness);
+        }
+    }
+    draw->PopClipRect();
+}
+
+static bool is_window_button(WPARAM hit)
+{
+    return hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE;
+}
+
+static void press_window_button(WPARAM hit)
+{
+    if (hit == HTMINBUTTON)
+    {
+        ShowWindow(gui.hwnd, SW_MINIMIZE);
+    }
+    else if (hit == HTMAXBUTTON)
+    {
+        ShowWindow(gui.hwnd, IsZoomed(gui.hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+    }
+    else if (hit == HTCLOSE)
+    {
+        PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+    }
+}
+
+// WM_NCCALCSIZE: the client area covers the title bar; the side and bottom borders stay (they
+// resize, and Windows draws the shadow around them). Maximized, the window's frame hangs off
+// the screen, so the top is moved down by the frame's thickness to keep the title row visible.
+static LRESULT calculate_client_area(HWND hwnd, WPARAM wparam, LPARAM lparam)
+{
+    if (!wparam)
+    {
+        return DefWindowProcW(hwnd, WM_NCCALCSIZE, wparam, lparam);
+    }
+    NCCALCSIZE_PARAMS* parameters = (NCCALCSIZE_PARAMS*)lparam;
+    LONG original_top = parameters->rgrc[0].top;
+    LRESULT result = DefWindowProcW(hwnd, WM_NCCALCSIZE, wparam, lparam);
+    if (result != 0)
+    {
+        return result;
+    }
+    parameters->rgrc[0].top = original_top;
+    if (IsZoomed(hwnd))
+    {
+        UINT dpi = GetDpiForWindow(hwnd);
+        parameters->rgrc[0].top += GetSystemMetricsForDpi(SM_CYFRAME, dpi) +
+                                   GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        leave_room_for_taskbar(hwnd, parameters->rgrc[0]);
+    }
+    return 0;
+}
+
+// A maximized window that fills its whole monitor counts as full screen, and an auto-hide
+// taskbar on that monitor would then never slide out: leave it one pixel on its edge.
+static void leave_room_for_taskbar(HWND hwnd, RECT& client)
+{
+    APPBARDATA state = { sizeof(state) };
+    if ((SHAppBarMessage(ABM_GETSTATE, &state) & ABS_AUTOHIDE) == 0)
+    {
+        return;
+    }
+    MONITORINFO monitor = { sizeof(monitor) };
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+    {
+        return;
+    }
+    const UINT edges[4] = { ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM };
+    for (UINT edge : edges)
+    {
+        APPBARDATA bar = { sizeof(bar) };
+        bar.uEdge = edge;
+        bar.rc = monitor.rcMonitor;
+        if (SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar) == 0)
+        {
+            continue;
+        }
+        switch (edge)
+        {
+            case ABE_LEFT:
+                client.left += 1;
+                break;
+            case ABE_TOP:
+                client.top += 1;
+                break;
+            case ABE_RIGHT:
+                client.right -= 1;
+                break;
+            default:
+                client.bottom -= 1;
+                break;
+        }
+    }
+}
+
+// WM_NCHITTEST: what Windows should do with the mouse at a point. The borders are Windows'
+// own; in the title row, the window buttons are Windows' (so Windows 11 shows its snap
+// layouts on maximize), and the icon and the empty space after the menus drag the window. A
+// thin band at the top resizes, as the title bar did.
+static LRESULT title_hit_test(HWND hwnd, LPARAM lparam)
+{
+    LRESULT hit = DefWindowProcW(hwnd, WM_NCHITTEST, 0, lparam);
+    if (hit != HTCLIENT)
+    {
+        return hit;
+    }
+    POINT point = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+    ScreenToClient(hwnd, &point);
+    float x = (float)point.x;
+    float y = (float)point.y;
+    if (y >= gui.title_height)
+    {
+        return HTCLIENT;
+    }
+
+    RECT client;
+    GetClientRect(hwnd, &client);
+    float band = TOP_RESIZE_BAND * gui.dpi_scale;
+    if (!IsZoomed(hwnd) && y < band)
+    {
+        if (x < band * 2.0f)
+        {
+            return HTTOPLEFT;
+        }
+        if (x >= (float)client.right - band * 2.0f)
+        {
+            return HTTOPRIGHT;
+        }
+        return HTTOP;
+    }
+    // A floating window (Properties) over the row keeps the mouse.
+    const float* floating = gui.tools.properties_rect;
+    if (gui.tools.show_properties && x >= floating[0] && x < floating[2] && y >= floating[1] &&
+        y < floating[3])
+    {
+        return HTCLIENT;
+    }
+    if (x >= gui.title_buttons_start)
+    {
+        const WPARAM codes[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
+        int index = (int)((x - gui.title_buttons_start) / gui.title_button_width);
+        return codes[std::min(std::max(index, 0), 2)];
+    }
+    // The icon and the space after the menus drag the window.
+    float icon_end = gui.title_height;
+    if (x < icon_end || x >= gui.title_menus_end)
+    {
+        return HTCAPTION;
+    }
+    return HTCLIENT;
 }
 
 // Buttons for the common commands, and the editing toggle.

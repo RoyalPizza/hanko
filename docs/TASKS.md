@@ -147,6 +147,13 @@ next. Milestones are described in `design.md`.
 - [x] Tests (capture, place, render), CLI `snapshot`, GUI `--test-snapshot`
 - [ ] Owner: check a placed snapshot in Foxit
 
+## Milestone 9: Menus in the title bar
+
+- [x] No standard title bar (WM_NCCALCSIZE); icon, menus and window buttons in one ImGui row
+- [x] WM_NCHITTEST: caption, resize edges, window buttons (snap layouts on maximize)
+- [x] Maximized; screenshots; hit tests checked on the live window
+- [ ] Owner: try dragging, snapping, maximize hover (snap layouts), double-click, Alt+Space
+
 ## Small: tab names
 
 - [x] Shorten long tab names so more tabs fit; full file name in a
@@ -321,3 +328,17 @@ Things learned while doing the tasks above.
   snapshot drag released elsewhere is dropped, pdf_write_new checks the object numbers. Left
   for later: placed copies of one snapshot don't share objects (each carries its fonts); a
   resize re-renders the snapshot every frame; unused snapshot files aren't removed.
+- M9: The title row is ImGui's menu bar: the icon is drawn (a red circle with the stamp glyph;
+  the .ico isn't decoded, as the Windows SDK may not decode images here), then the menus, then
+  minimize/maximize/close drawn as thin lines like Windows' own. WM_NCCALCSIZE keeps the side
+  and bottom borders and drops the caption; maximized, the top moves down by SM_CYFRAME +
+  SM_CXPADDEDBORDER. WM_NCHITTEST: top 4 px resize, icon HTSYSMENU, the gap between the menus
+  and the buttons HTCAPTION, the maximize button HTMAXBUTTON (its hover/click come as
+  non-client messages, handled in window_proc). Checked on the live window with
+  SendMessage(WM_NCHITTEST) from PowerShell.
+- M9 review fixes: all three window buttons are Windows' hit-test codes (HTMINBUTTON,
+  HTMAXBUTTON, HTCLOSE) handled on WM_NCLBUTTONUP, so they work behind ImGui dialogs and
+  double-clicks never reach DefWindowProc; the icon drags (HTSYSMENU's menu froze the loop);
+  a 1 px gap for an auto-hide taskbar when maximized; a minimum window size (menus + buttons);
+  the Properties window keeps the mouse where it overlaps the row; layout rescaled on a DPI
+  change until the next frame; the close button's hover isn't clipped.
