@@ -237,6 +237,11 @@ end to end) and a soak mode.
       its own taskbar app id "RoyalPizza.Hanko" (SetCurrentProcessExplicitAppUserModelID), so
       pins don't depend on the exe's path; company name "RoyalPizza" in the version info. Not done yet (owner's choice): registering for
       "Open with" / default PDF app.
+- [x] One Hanko at a time: a launch with only files (Open with, double-click) hands them,
+      made absolute, to the running Hanko (mutex + a window property on the first window,
+      WM_COPYDATA), which opens them as tabs and comes to the front. Launches with test
+      options always run on their own. Dropping several files opens all of them.
+      `--test-frames n` waits longer before a screenshot.
 - [ ] Owner: try the themes on real files
 
 ## Notes

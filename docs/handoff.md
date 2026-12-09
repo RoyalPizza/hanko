@@ -66,6 +66,8 @@ Last updated: 2026-12-09.
   colour, no Date stamp, Date tool ghost, 8 basic colours, typing shown
   as it will look, replace a stamp by saving under its name, Escape to Select while typing,
   file description "Hanko" and taskbar app id "RoyalPizza.Hanko"; company "RoyalPizza".
+- Since v0.12.0: single instance (Open with / double-click add tabs to the running Hanko),
+  several dropped files open together.
   Later maybe: register for "Open with" PDFs (per-user registry, Settings button); owner
   deferred it.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).

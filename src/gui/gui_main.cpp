@@ -38,6 +38,14 @@ constexpr float ICON_WIDTH = 18.0f;
 constexpr float ICON_OFFSET_Y = 0.0f;
 constexpr const wchar_t* WINDOW_CLASS = L"hanko";
 constexpr const wchar_t* APP_NAME = L"Hanko";
+// One Hanko at a time: a second launch hands its files to the running one (WM_COPYDATA) and
+// exits. The mutex says one runs; the window property marks the window that took the mutex.
+constexpr const wchar_t* INSTANCE_MUTEX = L"Local\\RoyalPizza.Hanko";
+constexpr const wchar_t* PRIMARY_PROPERTY = L"RoyalPizza.Hanko.Primary";
+constexpr ULONG_PTR OPEN_FILES_MESSAGE = 0x484E4B4F; // "HNKO": our WM_COPYDATA, files to open
+constexpr int FIND_PRIMARY_TRIES = 100;              // it may still be starting: 5 s
+constexpr DWORD FIND_PRIMARY_WAIT_MS = 50;
+constexpr UINT FORWARD_TIMEOUT_MS = 5000;
 constexpr const wchar_t* APP_USER_MODEL_ID = L"RoyalPizza.Hanko"; // Company.Product
 constexpr const char* ERROR_TITLE = "Hanko";
 constexpr const char* CLOSE_TITLE = "Unsaved changes";
@@ -122,7 +130,9 @@ struct Gui
     bool occluded = false;
     UINT resize_width = 0;
     UINT resize_height = 0;
-    std::string dropped_file;
+    std::vector<std::string> pending_files;    // dropped, or sent by another launch
+    bool primary = false;                      // other launches hand their files to this one
+    int screenshot_frames = SCREENSHOT_FRAMES; // --test-frames: wait longer before it
     std::string error_message;
     bool show_error = false;
     bool quit = false;
@@ -215,6 +225,9 @@ static void show_error(const std::string& message);
 static void open_file_dialog();
 static bool save_file_dialog(std::string& path);
 static void read_command_line();
+static bool hand_to_running_hanko();
+static BOOL CALLBACK find_primary_window(HWND hwnd, LPARAM found);
+static bool receive_files(const COPYDATASTRUCT* data);
 static bool values_follow(LPWSTR* arguments, int count, int i, int values);
 static void test_signature();
 static void soak_step();
@@ -223,6 +236,10 @@ static void set_window_icons(UINT dpi);
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 {
+    if (hand_to_running_hanko())
+    {
+        return 0;
+    }
     log_open_file(file_executable_folder() + LOG_FILE_NAME);
     // Our own taskbar identity, so a pinned Hanko still matches after the exe moves (without
     // one Windows goes by the exe's path). Before any window is made.
@@ -255,6 +272,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         return 1;
     }
 
+    if (gui.primary)
+    {
+        SetPropW(gui.hwnd, PRIMARY_PROPERTY, (HANDLE)1);
+    }
     set_window_icons(GetDpiForWindow(gui.hwnd));
     // The frame changes (WM_NCCALCSIZE drops the title bar): recalculated before showing.
     SetWindowPos(gui.hwnd, nullptr, 0, 0, 0, 0,
@@ -450,14 +471,28 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             }
             break;
 
+        case WM_COPYDATA:
+            if (receive_files((const COPYDATASTRUCT*)lparam))
+            {
+                return TRUE;
+            }
+            break;
+
         case WM_DROPFILES:
         {
+            // Every dropped file, each in its own tab.
             HDROP drop = (HDROP)wparam;
-            UINT len = DragQueryFileW(drop, 0, nullptr, 0);
-            std::vector<wchar_t> name((size_t)len + 1);
-            if (len > 0 && DragQueryFileW(drop, 0, name.data(), len + 1) > 0)
+            UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+            for (UINT i = 0; i < count; i++)
             {
-                utf8_from_wide(name.data(), gui.dropped_file);
+                UINT len = DragQueryFileW(drop, i, nullptr, 0);
+                std::vector<wchar_t> name((size_t)len + 1);
+                std::string path;
+                if (len > 0 && DragQueryFileW(drop, i, name.data(), len + 1) > 0 &&
+                    utf8_from_wide(name.data(), path))
+                {
+                    gui.pending_files.push_back(path);
+                }
             }
             DragFinish(drop);
             return 0;
@@ -674,10 +709,10 @@ static void apply_style(float dpi_scale)
 
 static void run_frame()
 {
-    if (!gui.dropped_file.empty())
+    std::vector<std::string> files;
+    files.swap(gui.pending_files);
+    for (const std::string& path : files)
     {
-        std::string path = gui.dropped_file;
-        gui.dropped_file.clear();
         open_file(path);
     }
     close_queued_tabs();
@@ -766,7 +801,7 @@ static void run_frame()
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
     gui.frames_drawn++;
-    if (!gui.screenshot_path.empty() && gui.frames_drawn == SCREENSHOT_FRAMES)
+    if (!gui.screenshot_path.empty() && gui.frames_drawn == gui.screenshot_frames)
     {
         save_screenshot();
         gui.quit_confirmed = true;
@@ -1820,7 +1855,7 @@ static bool save_file_dialog(std::string& path)
 // [--theme name] [--test-settings] [--test-collapse] [--test-close-others] [--test-close-all]
 // [--test-tab-list] [--test-hand x y grab] [--test-date-ghost x y] [--test-colors]
 // [--test-typing x y text] [--test-stamp-dialog name]
-// [--test-escape]
+// [--test-escape] [--test-frames n]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
 static void read_command_line()
@@ -1963,6 +1998,14 @@ static void read_command_line()
         if (argument == "--test-stamp-dialog" && values_follow(arguments, count, i, 1))
         {
             utf8_from_wide(arguments[i + 1], stamp_dialog_name);
+            i++;
+            continue;
+        }
+        if (argument == "--test-frames" && values_follow(arguments, count, i, 1))
+        {
+            std::string frames;
+            utf8_from_wide(arguments[i + 1], frames);
+            gui.screenshot_frames = std::max(atoi(frames.c_str()), SCREENSHOT_FRAMES);
             i++;
             continue;
         }
@@ -2237,6 +2280,125 @@ static void read_command_line()
     {
         queue_close_all();
     }
+}
+
+// One Hanko at a time. The first launch takes the mutex and its window becomes the one others
+// hand files to. A later launch with only files (Explorer's Open with, a double-click) sends
+// them, made absolute, to that window and returns true: it should exit. Launches with test
+// options always run on their own, so checks never land in a person's window.
+static bool hand_to_running_hanko()
+{
+    int count = 0;
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (arguments == nullptr)
+    {
+        return false;
+    }
+    bool options = false;
+    std::vector<wchar_t> files; // each path ends with a 0
+    for (int i = 1; i < count; i++)
+    {
+        const wchar_t* argument = arguments[i];
+        if (argument[0] == L'-' && argument[1] == L'-')
+        {
+            options = true;
+            continue;
+        }
+        // The running Hanko has its own current folder, so relative paths are resolved here.
+        DWORD len = GetFullPathNameW(argument, 0, nullptr, nullptr);
+        std::vector<wchar_t> full((size_t)len + 1);
+        if (len == 0 || GetFullPathNameW(argument, len + 1, full.data(), nullptr) == 0)
+        {
+            continue;
+        }
+        files.insert(files.end(), full.data(), full.data() + wcslen(full.data()) + 1);
+    }
+    LocalFree(arguments);
+
+    // Kept for the life of the process; Windows closes it at exit.
+    CreateMutexW(nullptr, FALSE, INSTANCE_MUTEX);
+    if (GetLastError() != ERROR_ALREADY_EXISTS)
+    {
+        gui.primary = true;
+        return false;
+    }
+    if (options)
+    {
+        return false;
+    }
+
+    HWND primary = nullptr;
+    for (int i = 0; i < FIND_PRIMARY_TRIES && primary == nullptr; i++)
+    {
+        EnumWindows(find_primary_window, (LPARAM)&primary);
+        if (primary == nullptr)
+        {
+            Sleep(FIND_PRIMARY_WAIT_MS);
+        }
+    }
+    if (primary == nullptr)
+    {
+        return false; // gone or stuck: run on our own
+    }
+
+    // We were just launched by the person, so we may give the running Hanko the foreground.
+    DWORD process = 0;
+    GetWindowThreadProcessId(primary, &process);
+    AllowSetForegroundWindow(process);
+    COPYDATASTRUCT data = {};
+    data.dwData = OPEN_FILES_MESSAGE;
+    data.cbData = (DWORD)(files.size() * sizeof(wchar_t));
+    data.lpData = files.empty() ? nullptr : files.data();
+    DWORD_PTR result = 0;
+    return SendMessageTimeoutW(primary, WM_COPYDATA, 0, (LPARAM)&data, SMTO_ABORTIFHUNG,
+                               FORWARD_TIMEOUT_MS, &result) != 0;
+}
+
+// EnumWindows: the window with our class and the primary mark, into *(HWND*)found.
+static BOOL CALLBACK find_primary_window(HWND hwnd, LPARAM found)
+{
+    wchar_t name[64];
+    if (GetClassNameW(hwnd, name, 64) > 0 && wcscmp(name, WINDOW_CLASS) == 0 &&
+        GetPropW(hwnd, PRIMARY_PROPERTY) != nullptr)
+    {
+        *(HWND*)found = hwnd;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+// Files from another launch: opened as tabs before the next frame, and the window comes to
+// the front (restored if minimized). False if the message isn't ours.
+static bool receive_files(const COPYDATASTRUCT* data)
+{
+    if (data == nullptr || data->dwData != OPEN_FILES_MESSAGE)
+    {
+        return false;
+    }
+    const wchar_t* text = (const wchar_t*)data->lpData;
+    size_t count = data->cbData / sizeof(wchar_t);
+    size_t start = 0;
+    for (size_t i = 0; text != nullptr && i < count; i++)
+    {
+        if (text[i] != L'\0')
+        {
+            continue;
+        }
+        std::string path;
+        if (i > start && utf8_from_wide(text + start, path))
+        {
+            gui.pending_files.push_back(path);
+        }
+        start = i + 1;
+    }
+    log_info("%zu file(s) from another launch", gui.pending_files.size());
+    if (IsIconic(gui.hwnd))
+    {
+        ShowWindow(gui.hwnd, SW_RESTORE);
+    }
+    SetForegroundWindow(gui.hwnd);
+    gui.idle_frames = 0;
+    return true;
 }
 
 // True if the option at i is followed by values arguments that aren't options themselves
