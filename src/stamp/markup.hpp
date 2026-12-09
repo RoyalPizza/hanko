@@ -10,9 +10,9 @@
 #include <string>
 #include <vector>
 
-// Markups we place: text (FreeText), pen strokes (Ink) and straight lines (Line), written as
-// standard annotations with appearance streams (ISO 32000-1 §12.5.6.6, §12.5.6.7, §12.5.6.13),
-// so any viewer shows them.
+// Markups we place: text (FreeText), pen strokes (Ink), straight lines (Line) and snapshots
+// (Stamp), written as standard annotations with appearance streams (ISO 32000-1 §12.5.6.6,
+// §12.5.6.7, §12.5.6.12, §12.5.6.13), so any viewer shows them.
 //
 // Positions are in "display points": points on the page as it is shown, origin at the top-left
 // corner, y down, after /Rotate. Writing converts them to the page's own coordinates, so a
@@ -23,6 +23,7 @@ enum class MarkupKind
     TEXT,
     INK,
     LINE,
+    SNAPSHOT, // part of a page copied as vector content (stamp/snapshot.hpp)
 };
 
 struct Markup
@@ -44,6 +45,10 @@ struct Markup
     // INK: one or more strokes; LINE: one stroke of two points. Display points relative to
     // (x, y).
     std::vector<std::vector<Point>> strokes;
+    // SNAPSHOT: the snapshot PDF, stretched to the box; and its file in the snapshots folder
+    // once its stamp is saved (empty before).
+    std::vector<uint8_t> snapshot;
+    std::string snapshot_file;
 };
 
 // A change to a markup that was already in the file, or its deletion. Only markups stored as
@@ -77,7 +82,8 @@ void markup_fit_text(Markup& markup, const PdfFont& font);
 void markup_fit_strokes(Markup& markup);
 
 // Scales a markup about the display point (origin_x, origin_y): text by its font size (scale_y;
-// text is only scaled uniformly), ink and lines by their stroke points (the pen width stays).
+// text is only scaled uniformly), ink and lines by their stroke points (the pen width stays),
+// a snapshot by its box.
 // Its box is fitted again; text needs the font for that.
 void markup_scale(Markup& markup, const PdfFont& font, double origin_x, double origin_y,
                   double scale_x, double scale_y);

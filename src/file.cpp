@@ -143,6 +143,18 @@ bool file_exists(const std::string& path)
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
+bool file_make_folder(const std::string& path)
+{
+    std::vector<wchar_t> wide;
+    if (!utf8_to_wide(path, wide))
+    {
+        return false;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(wide.data()), error);
+    return !error;
+}
+
 std::string file_executable_folder()
 {
     // GetModuleFileNameW truncates silently (returns the buffer size): grow until it fits.

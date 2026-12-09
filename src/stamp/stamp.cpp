@@ -1,14 +1,18 @@
 #include "stamp/stamp.hpp"
 
 #include "file.hpp"
+#include "log.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 
 constexpr const char* STAMPS_FILE_NAME = "stamps.ini";
 constexpr const char* STAMP_SECTION = "stamp";
 constexpr const char* MARKUP_SECTION = "markup";
+constexpr const char* SNAPSHOTS_FOLDER = "snapshots\\";
+constexpr int MAX_SNAPSHOT_NAME_TRIES = 1000;
 // The sample's markup blue (#0255D6).
 constexpr Color DEFAULT_COLOR = { 2.0 / 255.0, 85.0 / 255.0, 214.0 / 255.0 };
 constexpr double DEFAULT_TEXT_SIZE = 8.0;
@@ -24,6 +28,8 @@ static std::string color_to_hex(Color color);
 static Color color_from_hex(const std::string& text, Color fallback);
 static std::string format_number(double value);
 static std::string replace_all(std::string text, const std::string& from, const std::string& to);
+static std::string snapshots_folder(const std::string& stamps_file);
+static bool new_snapshot_name(const std::string& folder, std::string& name);
 
 std::string stamps_path()
 {
@@ -86,6 +92,7 @@ bool stamps_from_ini(const IniFile& file, std::vector<Stamp>& stamps)
         markup.width = atof(ini_get(file, index, "width", "0").c_str());
         markup.height = atof(ini_get(file, index, "height", "0").c_str());
         markup.text = ini_get(file, index, "text", "");
+        markup.snapshot_file = ini_get(file, index, "file", "");
         markup.font_size = atof(ini_get(file, index, "size", "10").c_str());
         markup.line_width = atof(ini_get(file, index, "line_width", "1.5").c_str());
         markup.color = color_from_hex(ini_get(file, index, "color", ""), DEFAULT_COLOR);
@@ -155,6 +162,11 @@ void stamps_to_ini(const std::vector<Stamp>& stamps, IniFile& file)
                 ini_add(file, item, "size", format_number(markup.font_size));
                 continue;
             }
+            if (markup.kind == MarkupKind::SNAPSHOT)
+            {
+                ini_add(file, item, "file", markup.snapshot_file);
+                continue;
+            }
             ini_add(file, item, "line_width", format_number(markup.line_width));
             for (const std::vector<Point>& stroke : markup.strokes)
             {
@@ -174,15 +186,58 @@ bool stamps_load(const std::string& path, std::vector<Stamp>& stamps)
 {
     stamps.clear();
     IniFile file;
-    if (!ini_load(path, file))
+    if (!ini_load(path, file) || !stamps_from_ini(file, stamps))
     {
         return false;
     }
-    return stamps_from_ini(file, stamps);
+
+    // Snapshots are read from their files. One that can't be read keeps its file name (so
+    // saving keeps the reference) but has no data, and placing leaves it out.
+    std::string folder = snapshots_folder(path);
+    for (Stamp& stamp : stamps)
+    {
+        for (Markup& markup : stamp.markups)
+        {
+            if (markup.kind != MarkupKind::SNAPSHOT)
+            {
+                continue;
+            }
+            bool plain_name = !markup.snapshot_file.empty() &&
+                              markup.snapshot_file.find_first_of("\\/:") == std::string::npos;
+            if (!plain_name || !file_read_all(folder + markup.snapshot_file, markup.snapshot))
+            {
+                log_warning("stamp \"%s\": its snapshot %s can't be read", stamp.name.c_str(),
+                            markup.snapshot_file.c_str());
+                markup.snapshot.clear();
+            }
+        }
+    }
+    return true;
 }
 
-bool stamps_save(const std::string& path, const std::vector<Stamp>& stamps)
+bool stamps_save(const std::string& path, std::vector<Stamp>& stamps)
 {
+    // New snapshots get a file of their own next to the stamps file first.
+    std::string folder = snapshots_folder(path);
+    for (Stamp& stamp : stamps)
+    {
+        for (Markup& markup : stamp.markups)
+        {
+            if (markup.kind != MarkupKind::SNAPSHOT || !markup.snapshot_file.empty() ||
+                markup.snapshot.empty())
+            {
+                continue;
+            }
+            if (!file_make_folder(folder) || !new_snapshot_name(folder, markup.snapshot_file) ||
+                !file_write_all(folder + markup.snapshot_file, markup.snapshot))
+            {
+                log_error("can't save the snapshot of stamp \"%s\"", stamp.name.c_str());
+                markup.snapshot_file.clear();
+                return false;
+            }
+        }
+    }
+
     IniFile file;
     stamps_to_ini(stamps, file);
     return ini_save(path, file);
@@ -201,7 +256,13 @@ void stamp_place(const Stamp& stamp, const Settings& settings, time_t when, size
     out.clear();
     for (const Markup& source : stamp.markups)
     {
+        // A snapshot whose file couldn't be read has nothing to place.
+        if (source.kind == MarkupKind::SNAPSHOT && source.snapshot.empty())
+        {
+            continue;
+        }
         Markup markup = source;
+        markup.snapshot_file.clear(); // a placed copy isn't the stamp's file
         markup.page_index = page_index;
         markup.subject = stamp.name;
         markup.author = settings.author;
@@ -357,6 +418,8 @@ static std::string kind_name(MarkupKind kind)
             return "ink";
         case MarkupKind::LINE:
             return "line";
+        case MarkupKind::SNAPSHOT:
+            return "snapshot";
     }
     return "text";
 }
@@ -370,6 +433,10 @@ static MarkupKind kind_from_name(const std::string& name)
     if (name == "line")
     {
         return MarkupKind::LINE;
+    }
+    if (name == "snapshot")
+    {
+        return MarkupKind::SNAPSHOT;
     }
     return MarkupKind::TEXT;
 }
@@ -428,4 +495,29 @@ static std::string replace_all(std::string text, const std::string& from, const 
         position += to.size();
     }
     return text;
+}
+
+// The folder for snapshot files: "snapshots" next to the stamps file.
+static std::string snapshots_folder(const std::string& stamps_file)
+{
+    size_t slash = stamps_file.find_last_of("\\/");
+    std::string folder = slash == std::string::npos ? "" : stamps_file.substr(0, slash + 1);
+    return folder + SNAPSHOTS_FOLDER;
+}
+
+// A file name not yet used in folder: snapshot-<time>-<n>.pdf.
+static bool new_snapshot_name(const std::string& folder, std::string& name)
+{
+    long long now = (long long)time(nullptr);
+    for (int attempt = 1; attempt <= MAX_SNAPSHOT_NAME_TRIES; attempt++)
+    {
+        char text[64];
+        snprintf(text, sizeof(text), "snapshot-%lld-%d.pdf", now, attempt);
+        if (!file_exists(folder + text))
+        {
+            name = text;
+            return true;
+        }
+    }
+    return false;
 }

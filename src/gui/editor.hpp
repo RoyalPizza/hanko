@@ -149,6 +149,11 @@ void editor_place_stamp(DocumentTab& tab, Tools& tools, int stamp_index, size_t 
 // saving, so what is on screen is what gets written.
 void editor_finish_input(DocumentTab& tab, Tools& tools);
 
+// Copies the box of a page (display points) as a snapshot and starts "Save as stamp" with it.
+// Returns false if the box is too small or the page can't be read.
+bool editor_snapshot(DocumentTab& tab, Tools& tools, size_t page, double x, double y, double width,
+                     double height);
+
 // Starts "Save as stamp" with the selected markups. Returns false if none can be used.
 bool editor_save_selection_as_stamp(DocumentTab& tab, Tools& tools);
 

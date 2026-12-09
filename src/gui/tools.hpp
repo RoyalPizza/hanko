@@ -17,12 +17,13 @@
 enum class Tool
 {
     SELECT,
-    HAND,  // drag: pan the view
-    TEXT,  // click, type, Enter
-    DATE,  // click: text with today's date
-    LINE,  // drag: a straight line
-    PEN,   // drag: freehand ink
-    STAMP, // click: place the chosen stamp
+    HAND,     // drag: pan the view
+    TEXT,     // click, type, Enter
+    DATE,     // click: text with today's date
+    LINE,     // drag: a straight line
+    PEN,      // drag: freehand ink
+    STAMP,    // click: place the chosen stamp
+    SNAPSHOT, // drag a box: copy that part of the page as a new stamp
 };
 
 constexpr int MAX_STAMP_TEXT = 512;

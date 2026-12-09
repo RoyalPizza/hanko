@@ -18,10 +18,12 @@
 #include "pdf/pdf_date.hpp"
 #include "settings.hpp"
 #include "stamp/markup.hpp"
+#include "stamp/snapshot.hpp"
 #include "stamp/stamp.hpp"
 
 #include <ctime>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -69,6 +71,7 @@ static void test_stamps(TestRun& run);
 static void test_markup_write(TestRun& run);
 static void test_lines_and_stamps(TestRun& run);
 static void test_markup_resize(TestRun& run);
+static void test_snapshots(TestRun& run);
 static bool rect_size(const PdfObject* rect, double& width, double& height);
 static int count_ink(const Bitmap& bitmap, int x0, int y0, int x1, int y1);
 static bool pixel_is(const Bitmap& bitmap, int x, int y, uint8_t r, uint8_t g, uint8_t b);
@@ -99,6 +102,7 @@ int tests_run()
     test_markup_write(run);
     test_lines_and_stamps(run);
     test_markup_resize(run);
+    test_snapshots(run);
     test_update(run, build_classic_pdf(), false, "update (xref table)");
     test_update(run, build_xref_stream_pdf(false), true, "update (xref stream)");
     test_update(run, build_xref_stream_pdf(true), false, "update (hybrid)");
@@ -958,6 +962,69 @@ static bool rect_size(const PdfObject* rect, double& width, double& height)
     width = values[2] - values[0];
     height = values[3] - values[1];
     return width >= 0.0 && height >= 0.0;
+}
+
+// A snapshot of a black square on one page, placed on a rotated page: a new snapshot PDF, then
+// a stamp annotation whose appearance draws the copied content where it was placed.
+static void test_snapshots(TestRun& run)
+{
+    // The square covers page points 20-40 on both axes; on an unrotated 100x100 page that is
+    // display x 20-40, y 60-80. The box takes it with a margin: display (10, 50) to (50, 90).
+    PdfDocument source;
+    source.data =
+        to_bytes(build_page_pdf("0 0 0 rg 20 20 20 20 re f 0 0 0 rg 70 70 5 5 re f", 0, ""));
+    check(run, pdf_document_load(source), "snapshot: source loads");
+    std::vector<uint8_t> snapshot;
+    check(run, snapshot_capture(source, 0, 10.0, 50.0, 40.0, 40.0, snapshot),
+          "snapshot: captured");
+    double width = 0.0;
+    double height = 0.0;
+    check(run, snapshot_size(snapshot, width, height) && width == 40.0 && height == 40.0,
+          "snapshot: its page is the box");
+
+    Bitmap drawn;
+    check(run, snapshot_draw(snapshot, 40, 40, drawn), "snapshot: draws");
+    check(run, count_ink(drawn, 12, 12, 28, 28) > 200 && count_ink(drawn, 0, 0, 8, 8) == 0,
+          "snapshot: the square inside the box, white around it, the outside left out");
+
+    // Placed on a page rotated 90, box at display (30, 30), 40x40: the square appears at
+    // display (40-60, 40-60).
+    PdfDocument target;
+    target.data = to_bytes(build_page_pdf("", 90, ""));
+    check(run, pdf_document_load(target), "snapshot: target loads");
+    Markup markup;
+    markup.kind = MarkupKind::SNAPSHOT;
+    markup.snapshot = snapshot;
+    markup.x = 30.0;
+    markup.y = 30.0;
+    markup.width = 40.0;
+    markup.height = 40.0;
+    markup.created = time(nullptr);
+    markup.modified = markup.created;
+    std::vector<uint8_t> out;
+    check(run, markup_write(target, { markup }, {}, markup.created, out), "snapshot: placed");
+    check(run,
+          out.size() > target.data.size() &&
+              std::equal(target.data.begin(), target.data.end(), out.begin()),
+          "snapshot: original bytes kept");
+
+    PdfDocument written;
+    written.data = out;
+    check(run, pdf_document_load(written), "snapshot: result loads");
+    std::vector<PdfAnnotation> annotations;
+    pdf_page_annotations(written, 0, annotations);
+    bool one = annotations.size() == 1;
+    check(run,
+          one && pdf_is_name(pdf_dictionary_get(*annotations[0].object, "Subtype"), "Stamp") &&
+              pdf_is_name(pdf_dictionary_get(*annotations[0].object, "IT"), "StampSnapshot"),
+          "snapshot: a Stamp annotation with intent StampSnapshot");
+
+    RenderCache cache;
+    Bitmap page;
+    pdf_render_page(written, cache, 0, 72.0, IntRect{ 0, 0, 100, 100 }, true, page);
+    check(run, count_ink(page, 42, 42, 58, 58) > 200, "snapshot: drawn where it was placed");
+    check(run, count_ink(page, 31, 31, 38, 38) == 0 && count_ink(page, 0, 0, 25, 25) == 0,
+          "snapshot: white around the copied square, nothing outside the box");
 }
 
 // Appends a new object and changes the page, then reopens the result.

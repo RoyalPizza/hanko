@@ -28,6 +28,11 @@ Last updated: 2026-12-08.
   entries selectable as a whole; Hand tool (H) pans with a left drag; one Properties window,
   sized to fit, opened next to the selection.
 - Build `release` for the owner to try: debug renders ~10x slower.
+- M8 (snapshot stamps): Snapshot tool (S, camera) copies a box of any open page (vector, no
+  markups, white background) into a new stamp; placed as one /Subtype /Stamp, /IT
+  /StampSnapshot annotation. CLI `snapshot`. Owner still to check one in Foxit.
+- Releases: GitHub Releases can carry the exes (gh release create); needs a push and the repo is
+  public. Or send the build directly. Owner to choose when a build is needed.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).
@@ -47,7 +52,8 @@ src/gui/            hanko.exe: gui_main (window, tabs, menus, toolbar, dialogs),
                     layer, selection, tools on the page, save), tools (toolbar tools, stamps panel,
                     settings), viewer (layout, zoom, pan), texture
 src/stamp/          stamp (stamps as groups of markups, stamps.ini), markup (fit, draw, read back,
-                    write new markups and move/delete existing ones)
+                    write new markups and move/scale/delete existing ones), snapshot (copy part
+                    of a page as a small PDF, turn it into an appearance form)
 src/ini.*, src/settings.*   hand-parsed INI; settings in %APPDATA%\Hanko
 src/app.rc, src/app.manifest, src/cli/cli.rc, src/gui/gui.rc   Windows resources
 src/version.hpp     version and resource ids
@@ -67,6 +73,8 @@ src/pdf/pdf_document.*   open, object cache, object streams, stream decoding, pa
 src/pdf/pdf_filter.*     FlateDecode + PNG/TIFF predictors (others report unsupported)
 src/pdf/pdf_serialize.*  objects back to PDF syntax
 src/pdf/pdf_writer.*     incremental update (xref table or xref stream to match the file)
+                         and new files (snapshots)
+src/pdf/pdf_copy.*       copy objects between PDFs, following and renumbering references
 src/pdf/pdf_date.*       current local time as a PDF date
 src/render/              geometry, path, raster (coverage), stroke, bitmap (BMP), pdf_render
 src/font/                font_truetype, font_encoding (WinAnsi, glyph names), pdf_font

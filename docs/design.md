@@ -305,6 +305,32 @@ a selected editable markup (and while moving), a hand while panning with the mid
 **Hand tool** (owner, 2026-12-08): a toolbar and menu tool (key H) where a left drag pans, for
 those who prefer it to the middle button. The cursor is a hand over the pages.
 
+### Milestone 8: Snapshot stamps
+
+Owner, 2026-12-08: the sample's sign-off table (Executed / Witnessed / Approved By) is a
+Bluebeam Snapshot: one `/Subtype /Stamp` annotation whose appearance is a white rectangle plus
+a copy of another page's drawing (vector lines, text, embedded fonts; no images). The owner needs
+to place the same kind of thing, copied usually from a separate file they keep (a blank sign-off
+sheet), sometimes from another page of the document being stamped.
+
+Agreed with the owner 2026-12-08 (defaults proposed and accepted): a **white background**
+(it covers what is under it, as in the sample), **only the page's own content** is copied
+(markups inside the box are left out, so a signed table comes out blank), and a snapshot
+stamp is **the snapshot alone** (no `{date}` fields; dates are placed as before). Vector copy
+rather than an image: sharp at any zoom, real text, small files, and the renderer already
+draws everything it needs.
+- **Snapshot tool:** in any open tab, drag a box on a page. The page content inside the box
+  becomes a new stamp (named like other stamps). The source is whatever file is open in that
+  tab, so a separate sign-off file is opened in its own tab.
+- **Stored:** each snapshot as a small PDF written by Hanko in `%APPDATA%\Hanko\snapshots\`,
+  holding one form XObject (the page's content, clipped to the box, with the resources it uses:
+  fonts, graphics states). `stamps.ini` refers to it by file name.
+- **Placed:** one rubber stamp annotation (ISO 32000-1 §12.5.6.12), `/IT /StampSnapshot` (the
+  stamp intent ISO 32000-2 defines), with the usual keys (`/T`, `/Subj`, `/CreationDate`, `/M`,
+  `/NM`, `/F 4`, `/P`) and an `/AP /N` that draws the copied form. The copied objects are added
+  to the incremental update with new object numbers.
+- Moves, resizes (appearance stretches) and deletes like other markups.
+
 ### Maybe later: a pure Win32 branch
 
 After the final milestone, the owner may try a branch with the GUI in plain Win32 (no Dear

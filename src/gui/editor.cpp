@@ -5,6 +5,7 @@
 #include "pdf/pdf_date.hpp"
 #include "pdf/pdf_text.hpp"
 #include "stamp/markup.hpp"
+#include "stamp/snapshot.hpp"
 
 #include "imgui.h"
 
@@ -37,6 +38,7 @@ constexpr unsigned char UTF8_CONTINUATION = 0x80;
 constexpr float HANDLE_SIZE = 7.0f;       // pixels, at 100% display scale
 constexpr float HANDLE_HIT_MARGIN = 2.0f; // pixels around a handle that still count as on it
 constexpr ImU32 HANDLE_FILL = IM_COL32(255, 255, 255, 255);
+constexpr double MIN_SNAPSHOT_SIZE = 4.0; // display points, each side
 constexpr double MIN_RESIZE_SIZE = 4.0;   // display points: a box isn't resized smaller than this
 constexpr float SMALL_BOX_HANDLES = 4.0f; // a box smaller than this many handle reaches is small
 
@@ -56,6 +58,9 @@ static void add_new_markup(DocumentTab& tab, const Markup& markup);
 static void handle_tool(DocumentTab& tab, Tools& tools, int hovered);
 static void draw_tool_feedback(DocumentTab& tab, Tools& tools);
 static void finish_typing(DocumentTab& tab, Tools& tools);
+static void handle_snapshot_tool(DocumentTab& tab, Tools& tools, bool clicked, size_t page,
+                                 double x, double y);
+static const char* markup_kind_name(MarkupKind kind);
 static Markup new_markup(const Tools& tools, MarkupKind kind, const char* subject,
                          size_t page_index);
 static bool selection_as_markups(DocumentTab& tab, const PdfFont& font,
@@ -1314,9 +1319,7 @@ static void add_new_markup(DocumentTab& tab, const Markup& markup)
     entry.is_new = true;
     entry.markup = markup;
     entry.page_index = markup.page_index;
-    entry.kind = markup.kind == MarkupKind::TEXT
-                     ? "FreeText"
-                     : (markup.kind == MarkupKind::LINE ? "Line" : "Ink");
+    entry.kind = markup_kind_name(markup.kind);
     entry.subject = markup.subject;
     entry.author = markup.author;
     std::string date;
@@ -1389,6 +1392,10 @@ static void handle_tool(DocumentTab& tab, Tools& tools, int hovered)
             {
                 editor_place_date(tab, tools, page, x, y);
             }
+            return;
+
+        case Tool::SNAPSHOT:
+            handle_snapshot_tool(tab, tools, clicked, page, x, y);
             return;
 
         case Tool::LINE:
@@ -1505,7 +1512,20 @@ static void draw_tool_feedback(DocumentTab& tab, Tools& tools)
         }
     }
 
-    if (tab.drawing && tab.drawing_points.size() >= 2)
+    if (tab.drawing && tab.drawing_tool == Tool::SNAPSHOT && tab.drawing_points.size() == 2)
+    {
+        float corner_x = 0.0f;
+        float corner_y = 0.0f;
+        viewer_page_corner(viewer, tab.drawing_page, corner_x, corner_y);
+        Point a = tab.drawing_points[0];
+        Point b = tab.drawing_points[1];
+        draw->AddRect(ImVec2(corner_x + (float)std::fmin(a.x, b.x) * scale,
+                             corner_y + (float)std::fmin(a.y, b.y) * scale),
+                      ImVec2(corner_x + (float)std::fmax(a.x, b.x) * scale,
+                             corner_y + (float)std::fmax(a.y, b.y) * scale),
+                      SELECTED_COLOR, 0.0f, 0, SELECTED_THICKNESS);
+    }
+    else if (tab.drawing && tab.drawing_points.size() >= 2)
     {
         float corner_x = 0.0f;
         float corner_y = 0.0f;
@@ -1696,4 +1716,78 @@ static std::string shorten_name(const std::string& name)
     }
     return name.substr(0, starts[SHORT_NAME_START]) + "..." +
            name.substr(starts[starts.size() - SHORT_NAME_END]);
+}
+
+// Snapshot tool: drag a box on a page; on release, the page's content inside it (not its
+// markups) becomes a new stamp, named in the "Save as stamp" dialog.
+static void handle_snapshot_tool(DocumentTab& tab, Tools& tools, bool clicked, size_t page,
+                                 double x, double y)
+{
+    if (clicked)
+    {
+        tab.drawing = true;
+        tab.drawing_tool = Tool::SNAPSHOT;
+        tab.drawing_page = page;
+        tab.drawing_points = { { x, y }, { x, y } };
+    }
+    if (!tab.drawing)
+    {
+        return;
+    }
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    {
+        double mouse_x = 0.0;
+        double mouse_y = 0.0;
+        mouse_on_page(tab, tab.drawing_page, mouse_x, mouse_y);
+        tab.drawing_points[1] = { mouse_x, mouse_y };
+        return;
+    }
+
+    // Released elsewhere (e.g. in another tab): the box is dropped, not taken later.
+    tab.drawing = false;
+    if (!ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+    {
+        return;
+    }
+    Point a = tab.drawing_points[0];
+    Point b = tab.drawing_points[1];
+    editor_snapshot(tab, tools, tab.drawing_page, std::fmin(a.x, b.x), std::fmin(a.y, b.y),
+                    std::fabs(b.x - a.x), std::fabs(b.y - a.y));
+}
+
+static const char* markup_kind_name(MarkupKind kind)
+{
+    switch (kind)
+    {
+        case MarkupKind::TEXT:
+            return "FreeText";
+        case MarkupKind::INK:
+            return "Ink";
+        case MarkupKind::LINE:
+            return "Line";
+        case MarkupKind::SNAPSHOT:
+            return "Stamp";
+    }
+    return "Ink";
+}
+
+bool editor_snapshot(DocumentTab& tab, Tools& tools, size_t page, double x, double y, double width,
+                     double height)
+{
+    if (width < MIN_SNAPSHOT_SIZE || height < MIN_SNAPSHOT_SIZE)
+    {
+        return false;
+    }
+    Markup markup;
+    markup.kind = MarkupKind::SNAPSHOT;
+    markup.x = x;
+    markup.y = y;
+    markup.width = width;
+    markup.height = height;
+    if (!snapshot_capture(tab.viewer.document, page, x, y, width, height, markup.snapshot))
+    {
+        return false;
+    }
+    tools_save_as_stamp(tools, { markup });
+    return true;
 }

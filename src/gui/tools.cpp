@@ -42,6 +42,8 @@ constexpr ToolButton TOOL_BUTTONS[] = {
     { ICON_DATE, "Date: click to place today's date (D)", Tool::DATE, ImGuiKey_D },
     { ICON_LINE, "Line: drag for a straight line (L)", Tool::LINE, ImGuiKey_L },
     { ICON_PEN, "Pen: drag to draw freehand (P)", Tool::PEN, ImGuiKey_P },
+    { ICON_SNAPSHOT, "Snapshot: drag a box to copy that part of the page as a new stamp (S)",
+      Tool::SNAPSHOT, ImGuiKey_S },
 };
 
 static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale);
@@ -311,8 +313,17 @@ void tools_draw_dialogs(Tools& tools)
     }
     if (ImGui::BeginPopupModal(NAME_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::Text("%zu markup(s). Today's date in their text becomes {date}.",
-                    tools.stamp_source.size());
+        bool snapshot =
+            tools.stamp_source.size() == 1 && tools.stamp_source[0].kind == MarkupKind::SNAPSHOT;
+        if (snapshot)
+        {
+            ImGui::TextUnformatted("A snapshot of part of the page.");
+        }
+        else
+        {
+            ImGui::Text("%zu markup(s). Today's date in their text becomes {date}.",
+                        tools.stamp_source.size());
+        }
         if (ImGui::IsWindowAppearing())
         {
             ImGui::SetKeyboardFocusHere();

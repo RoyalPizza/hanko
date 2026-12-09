@@ -67,6 +67,59 @@ void pdf_update_replace(PdfUpdate& update, int number, int generation, const Pdf
     update.objects.push_back(item);
 }
 
+void pdf_update_init_new(PdfUpdate& update)
+{
+    update.objects.clear();
+    update.next_number = 1;
+}
+
+bool pdf_write_new(const PdfUpdate& update, int root_number, std::vector<uint8_t>& out)
+{
+    int count = (int)update.objects.size();
+    std::vector<bool> seen((size_t)count + 1, false);
+    for (const PdfUpdateObject& item : update.objects)
+    {
+        if (item.number < 1 || item.number > count || seen[(size_t)item.number])
+        {
+            log_error("new PDF: objects must be numbered 1 to %d once each", count);
+            return false;
+        }
+        seen[(size_t)item.number] = true;
+    }
+
+    // §7.5.2: a comment line of bytes over 127 right after the header marks the file binary.
+    out.clear();
+    append_text(out, "%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
+
+    std::vector<size_t> offsets((size_t)count + 1, 0);
+    for (const PdfUpdateObject& item : update.objects)
+    {
+        offsets[(size_t)item.number] = out.size();
+        write_object(item, out);
+    }
+
+    // §7.5.4: object 0 is the head of the free list; every entry is exactly 20 bytes.
+    size_t xref_offset = out.size();
+    char buffer[64];
+    snprintf(buffer, sizeof(buffer), "xref\n0 %d\n0000000000 65535 f\r\n", count + 1);
+    append_text(out, buffer);
+    for (int number = 1; number <= count; number++)
+    {
+        snprintf(buffer, sizeof(buffer), "%010zu 00000 n\r\n", offsets[(size_t)number]);
+        append_text(out, buffer);
+    }
+
+    PdfObject trailer = pdf_make_dictionary();
+    pdf_dictionary_set(trailer, "Size", pdf_make_int(count + 1));
+    pdf_dictionary_set(trailer, "Root", pdf_make_reference(root_number, 0));
+    std::string text = "trailer\n";
+    pdf_serialize(trailer, text);
+    append_text(out, text);
+    snprintf(buffer, sizeof(buffer), "\nstartxref\n%zu\n%%%%EOF\n", xref_offset);
+    append_text(out, buffer);
+    return true;
+}
+
 bool pdf_update_write(const PdfDocument& document, const PdfUpdate& update,
                       std::vector<uint8_t>& out)
 {

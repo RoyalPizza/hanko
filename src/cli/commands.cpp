@@ -12,12 +12,14 @@
 #include "cli/tests.hpp"
 #include "settings.hpp"
 #include "stamp/markup.hpp"
+#include "stamp/snapshot.hpp"
 #include "stamp/stamp.hpp"
 
 #include <cstdlib>
 #include <ctime>
 
 #include <cstdint>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -35,6 +37,7 @@ constexpr Color TEXT_STAMP_COLOR = { 0.0, 0.0, 0.0 };
 constexpr int64_t ANNOTATION_FLAG_PRINT = 4; // §12.5.3, Table 165
 
 static bool parse_number(const std::string& text, int64_t& out);
+static bool parse_points(const std::string& text, double& out);
 static bool parse_page_number(const PdfDocument& document, const std::string& text, size_t& index);
 static int dump_all(PdfDocument& document);
 static int dump_object(PdfDocument& document, int64_t number, bool stream_only);
@@ -360,6 +363,82 @@ int command_stamp(const std::vector<std::string>& arguments)
     return EXIT_OK;
 }
 
+int command_snapshot(const std::vector<std::string>& arguments)
+{
+    if (arguments.size() != 11)
+    {
+        log_error("usage: hanko-cli snapshot <from.pdf> <page> <x> <y> <width> <height> <in.pdf> "
+                  "<out.pdf> <page> <x> <y>");
+        return EXIT_FAILED;
+    }
+    const std::string& in_path = arguments[6];
+    const std::string& out_path = arguments[7];
+    if (file_same(in_path, out_path) || file_same(arguments[0], out_path))
+    {
+        log_error("the output must be a different file; originals are never modified");
+        return EXIT_FAILED;
+    }
+    double box[4] = {};
+    double place[2] = {};
+    const size_t box_arguments[4] = { 2, 3, 4, 5 };
+    const size_t place_arguments[2] = { 9, 10 };
+    for (size_t i = 0; i < 4; i++)
+    {
+        if (!parse_points(arguments[box_arguments[i]], box[i]))
+        {
+            return EXIT_FAILED;
+        }
+    }
+    for (size_t i = 0; i < 2; i++)
+    {
+        if (!parse_points(arguments[place_arguments[i]], place[i]))
+        {
+            return EXIT_FAILED;
+        }
+    }
+
+    PdfDocument from;
+    size_t from_page = 0;
+    std::vector<uint8_t> snapshot;
+    if (!pdf_document_open(arguments[0], from) ||
+        !parse_page_number(from, arguments[1], from_page) ||
+        !snapshot_capture(from, from_page, box[0], box[1], box[2], box[3], snapshot))
+    {
+        return EXIT_FAILED;
+    }
+
+    PdfDocument document;
+    size_t page_index = 0;
+    if (!pdf_document_open(in_path, document) ||
+        !parse_page_number(document, arguments[8], page_index))
+    {
+        return EXIT_FAILED;
+    }
+    Settings settings;
+    settings_load(settings_path(), settings);
+    Markup markup;
+    markup.kind = MarkupKind::SNAPSHOT;
+    markup.page_index = page_index;
+    markup.subject = "Snapshot";
+    markup.author = settings.author;
+    markup.created = time(nullptr);
+    markup.modified = markup.created;
+    markup.snapshot = snapshot;
+    markup.x = place[0];
+    markup.y = place[1];
+    markup.width = box[2];
+    markup.height = box[3];
+    std::vector<uint8_t> out;
+    if (!markup_write(document, { markup }, {}, markup.created, out) ||
+        !file_write_all(out_path, out))
+    {
+        return EXIT_FAILED;
+    }
+    log_output("placed a %gx%g snapshot of page %zu on page %zu at %g, %g; wrote %s", box[2],
+               box[3], from_page + 1, page_index + 1, place[0], place[1], out_path.c_str());
+    return EXIT_OK;
+}
+
 int command_test(const std::vector<std::string>& arguments)
 {
     if (!arguments.empty())
@@ -631,4 +710,17 @@ static PdfObject make_number_array(const double* values, size_t count)
         array.items.push_back(pdf_make_real(values[i]));
     }
     return array;
+}
+
+// A number of points, e.g. "12.5". Logs and returns false if text isn't one.
+static bool parse_points(const std::string& text, double& out)
+{
+    char* end = nullptr;
+    out = strtod(text.c_str(), &end);
+    if (text.empty() || *end != '\0' || !std::isfinite(out))
+    {
+        log_error("not a number (points): %s", text.c_str());
+        return false;
+    }
+    return true;
 }

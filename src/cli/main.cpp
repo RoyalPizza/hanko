@@ -15,6 +15,7 @@ enum class Command
     ANNOTATE,
     RENDER,
     STAMP,
+    SNAPSHOT,
     TEST,
 };
 
@@ -45,6 +46,10 @@ constexpr CommandInfo COMMANDS[] = {
     { .name = "stamp",
       .command = Command::STAMP,
       .usage = "stamp <in.pdf> <out.pdf> <page> <x> <y> <stamp> | text \"...\"   add a stamp" },
+    { .name = "snapshot",
+      .command = Command::SNAPSHOT,
+      .usage = "snapshot <from.pdf> <page> <x> <y> <width> <height> <in.pdf> <out.pdf> <page> "
+               "<x> <y>   copy part of a page onto another as a snapshot stamp" },
     { .name = "test",
       .command = Command::TEST,
       .usage = "test                              run the built-in tests" },
@@ -124,6 +129,9 @@ static int run_command(Command command, const std::vector<std::string>& argument
 
         case Command::STAMP:
             return command_stamp(arguments);
+
+        case Command::SNAPSHOT:
+            return command_snapshot(arguments);
 
         case Command::TEST:
             return command_test(arguments);

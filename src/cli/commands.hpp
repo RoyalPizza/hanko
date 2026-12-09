@@ -27,5 +27,10 @@ int command_render(const std::vector<std::string>& arguments);
 // page is shown).
 int command_stamp(const std::vector<std::string>& arguments);
 
+// snapshot <from.pdf> <page> <x> <y> <width> <height> <in.pdf> <out.pdf> <page> <x> <y>: copies
+// the box of a page of from.pdf (display points) and writes a copy of in.pdf with it placed as a
+// snapshot stamp, its top-left corner at (x, y) of the page.
+int command_snapshot(const std::vector<std::string>& arguments);
+
 // test: runs the built-in tests.
 int command_test(const std::vector<std::string>& arguments);

@@ -8,8 +8,10 @@
 #include "pdf/pdf_writer.hpp"
 #include "render/pdf_render.hpp"
 #include "render/stroke.hpp"
+#include "stamp/snapshot.hpp"
 #include "utf8.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -43,6 +45,11 @@ static void build_text(const Markup& markup, const PdfPage& page, const Matrix& 
                        PdfUpdate& update, PdfObject& annotation);
 static void build_strokes(const Markup& markup, const Matrix& to_page, PdfUpdate& update,
                           PdfObject& annotation);
+static bool build_snapshot(const Markup& markup, const PdfPage& page, const Matrix& to_page,
+                           PdfUpdate& update, PdfObject& annotation);
+static void rotation_matrix(const PdfPage& page, double matrix[6]);
+static void draw_snapshot(const Markup& markup, int x, int y, int width, int height,
+                          Bitmap& bitmap);
 static bool update_page_annotations(PdfDocument& document, const PdfPage& page,
                                     const std::vector<int>& added, const std::vector<int>& removed,
                                     PdfUpdate& update);
@@ -114,6 +121,14 @@ void markup_fit_strokes(Markup& markup)
 void markup_scale(Markup& markup, const PdfFont& font, double origin_x, double origin_y,
                   double scale_x, double scale_y)
 {
+    if (markup.kind == MarkupKind::SNAPSHOT)
+    {
+        markup.x = origin_x + (markup.x - origin_x) * scale_x;
+        markup.y = origin_y + (markup.y - origin_y) * scale_y;
+        markup.width *= scale_x;
+        markup.height *= scale_y;
+        return;
+    }
     if (markup.kind == MarkupKind::TEXT)
     {
         markup.x = origin_x + (markup.x - origin_x) * scale_y;
@@ -171,6 +186,12 @@ void markup_draw(const Markup& markup, PdfFont& font, double pixels_per_point, B
     double origin_x = -area.x0;
     double origin_y = -area.y0;
 
+    if (markup.kind == MarkupKind::SNAPSHOT)
+    {
+        draw_snapshot(markup, DRAW_MARGIN, DRAW_MARGIN, width - 2 * DRAW_MARGIN,
+                      height - 2 * DRAW_MARGIN, bitmap);
+        return;
+    }
     if (markup.kind == MarkupKind::TEXT)
     {
         // The same layout as the appearance stream: padding on the left, baseline above the
@@ -480,6 +501,13 @@ bool markup_write(PdfDocument& document, const std::vector<Markup>& markups,
         {
             build_text(markup, page, to_page, update, annotation);
         }
+        else if (markup.kind == MarkupKind::SNAPSHOT)
+        {
+            if (!build_snapshot(markup, page, to_page, update, annotation))
+            {
+                return false;
+            }
+        }
         else
         {
             build_strokes(markup, to_page, update, annotation);
@@ -616,12 +644,8 @@ static void build_text(const Markup& markup, const PdfPage& page, const Matrix& 
     PdfObject resources = pdf_make_dictionary();
     pdf_dictionary_set(resources, "Font", fonts);
 
-    double cos_values[4] = { 1.0, 0.0, -1.0, 0.0 };
-    double sin_values[4] = { 0.0, 1.0, 0.0, -1.0 };
-    int turn = page.rotate / 90;
-    double matrix[6] = {
-        cos_values[turn], sin_values[turn], -sin_values[turn], cos_values[turn], 0.0, 0.0
-    };
+    double matrix[6];
+    rotation_matrix(page, matrix);
     double box[4] = { 0.0, 0.0, markup.width, markup.height };
 
     PdfObject appearance = pdf_make_dictionary();
@@ -929,4 +953,66 @@ static std::string scale_font_size(const std::string& appearance, double factor)
                appearance.substr(ends[token - 1]);
     }
     return appearance;
+}
+
+// A snapshot: one rubber stamp annotation (§12.5.6.12) whose appearance is the copied form,
+// turned like text so it is upright on a rotated page and fitted to /Rect (§12.5.5), which
+// stretches it to the box. /IT /StampSnapshot is the stamp intent ISO 32000-2 defines.
+static bool build_snapshot(const Markup& markup, const PdfPage& page, const Matrix& to_page,
+                           PdfUpdate& update, PdfObject& annotation)
+{
+    PdfObject appearance;
+    if (!snapshot_to_form(markup.snapshot, update, appearance))
+    {
+        log_error("a snapshot markup can't be written: its snapshot can't be read");
+        return false;
+    }
+    double matrix[6];
+    rotation_matrix(page, matrix);
+    pdf_dictionary_set(appearance, "Matrix", number_array(matrix, 6));
+    int appearance_number = pdf_update_add(update, appearance);
+
+    double rect[4];
+    display_box_to_rect(markup, to_page, rect);
+    PdfObject appearances = pdf_make_dictionary();
+    pdf_dictionary_set(appearances, "N", pdf_make_reference(appearance_number, 0));
+    pdf_dictionary_set(annotation, "Subtype", pdf_make_name("Stamp"));
+    pdf_dictionary_set(annotation, "IT", pdf_make_name("StampSnapshot"));
+    pdf_dictionary_set(annotation, "Rect", number_array(rect, 4));
+    pdf_dictionary_set(annotation, "AP", appearances);
+    return true;
+}
+
+// An appearance /Matrix that turns display-upright content by the page's /Rotate, so it
+// reads upright on screen.
+static void rotation_matrix(const PdfPage& page, double matrix[6])
+{
+    double cos_values[4] = { 1.0, 0.0, -1.0, 0.0 };
+    double sin_values[4] = { 0.0, 1.0, 0.0, -1.0 };
+    int turn = page.rotate / 90;
+    matrix[0] = cos_values[turn];
+    matrix[1] = sin_values[turn];
+    matrix[2] = -sin_values[turn];
+    matrix[3] = cos_values[turn];
+    matrix[4] = 0.0;
+    matrix[5] = 0.0;
+}
+
+// The snapshot rendered into width x height pixels of bitmap at (x, y).
+static void draw_snapshot(const Markup& markup, int x, int y, int width, int height,
+                          Bitmap& bitmap)
+{
+    Bitmap drawn;
+    if (!snapshot_draw(markup.snapshot, width, height, drawn))
+    {
+        return;
+    }
+    for (int row = 0; row < drawn.height; row++)
+    {
+        size_t from = (size_t)row * (size_t)drawn.width * 4;
+        size_t to = ((size_t)(y + row) * (size_t)bitmap.width + (size_t)x) * 4;
+        std::copy(drawn.pixels.begin() + (ptrdiff_t)from,
+                  drawn.pixels.begin() + (ptrdiff_t)(from + (size_t)drawn.width * 4),
+                  bitmap.pixels.begin() + (ptrdiff_t)to);
+    }
 }

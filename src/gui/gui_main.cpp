@@ -608,9 +608,10 @@ static void draw_menu()
             const char* key;
             Tool tool;
         };
-        const ToolItem items[] = { { "Select", "V", Tool::SELECT }, { "Hand", "H", Tool::HAND },
-                                   { "Text", "T", Tool::TEXT },     { "Date", "D", Tool::DATE },
-                                   { "Line", "L", Tool::LINE },     { "Pen", "P", Tool::PEN } };
+        const ToolItem items[] = { { "Select", "V", Tool::SELECT },    { "Hand", "H", Tool::HAND },
+                                   { "Text", "T", Tool::TEXT },        { "Date", "D", Tool::DATE },
+                                   { "Line", "L", Tool::LINE },        { "Pen", "P", Tool::PEN },
+                                   { "Snapshot", "S", Tool::SNAPSHOT } };
         for (const ToolItem& item : items)
         {
             if (ImGui::MenuItem(item.label, item.key, gui.tools.tool == item.tool))
@@ -1164,7 +1165,8 @@ static bool save_file_dialog(std::string& path)
 
 // hanko.exe [file.pdf] [--zoom percent] [--page number] [--allow-editing] [--select n]
 // [--test-move dx dy] [--test-delete] [--test-text x y text] [--test-date x y]
-// [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-resize handle dx dy]
+// [--test-line x0 y0 x1 y1] [--test-stamp n x y] [--test-snapshot x y width height px py]
+// [--test-resize handle dx dy]
 // [--test-save-stamp] [--save-as out.pdf]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a person.
 static void read_command_line()
@@ -1253,11 +1255,12 @@ static void read_command_line()
             continue;
         }
         // Placements: the option and its values, kept as text and run after opening.
-        int values = argument == "--test-text"    ? 3
-                     : argument == "--test-date"  ? 2
-                     : argument == "--test-line"  ? 4
-                     : argument == "--test-stamp" ? 3
-                                                  : -1;
+        int values = argument == "--test-text"       ? 3
+                     : argument == "--test-date"     ? 2
+                     : argument == "--test-line"     ? 4
+                     : argument == "--test-stamp"    ? 3
+                     : argument == "--test-snapshot" ? 6
+                                                     : -1;
         if (values > 0 && i + values < count)
         {
             std::vector<std::string> place = { argument };
@@ -1376,6 +1379,25 @@ static void read_command_line()
         else if (option == "--test-stamp" && numbers.size() >= 3)
         {
             editor_place_stamp(*tab, gui.tools, (int)numbers[0] - 1, 0, numbers[1], numbers[2]);
+        }
+        else if (option == "--test-snapshot" && numbers.size() >= 6)
+        {
+            // Snapshot of page 1, named without asking (not saved to AppData), then placed.
+            if (!editor_snapshot(*tab, gui.tools, 0, numbers[0], numbers[1], numbers[2],
+                                 numbers[3]))
+            {
+                log_error("test: snapshot failed");
+                continue;
+            }
+            Stamp stamp;
+            stamp_from_markups("Test snapshot", gui.tools.stamp_source, gui.tools.settings,
+                               time(nullptr), stamp);
+            gui.tools.stamps.push_back(stamp);
+            gui.tools.stamp_source.clear();
+            gui.tools.naming_stamp = false;
+            gui.tools.previews_scale = 0.0;
+            editor_place_stamp(*tab, gui.tools, (int)gui.tools.stamps.size() - 1, 0, numbers[4],
+                               numbers[5]);
         }
     }
     if (resize_handle != Handle::NONE &&

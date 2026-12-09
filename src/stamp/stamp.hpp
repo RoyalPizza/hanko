@@ -10,8 +10,8 @@
 #include <string>
 #include <vector>
 
-// Stamps: saved groups of markups (text, ink, lines), placed together with one click. Text in a
-// stamp may contain {date}, {time} and {author}, filled in when it is placed. Kept in
+// Stamps: saved groups of markups (text, ink, lines, snapshots), placed together with one click.
+// Text in a stamp may contain {date}, {time} and {author}, filled in when it is placed. Kept in
 // %APPDATA%\Hanko\stamps.ini: a [stamp] section with its name, then one [markup] section per
 // markup.
 
@@ -35,11 +35,13 @@ bool stamps_from_ini(const IniFile& file, std::vector<Stamp>& stamps);
 // The stamps as INI sections.
 void stamps_to_ini(const std::vector<Stamp>& stamps, IniFile& file);
 
-// Reads stamps from path. Returns false if the file doesn't exist or has no stamps.
+// Reads stamps from path, and their snapshots from the "snapshots" folder next to it. Returns
+// false if the file doesn't exist or has no stamps.
 bool stamps_load(const std::string& path, std::vector<Stamp>& stamps);
 
-// Writes stamps to path. Logs and returns false on failure.
-bool stamps_save(const std::string& path, const std::vector<Stamp>& stamps);
+// Writes stamps to path. Snapshots without a file yet are written to the "snapshots" folder
+// next to it first, and get their file name. Logs and returns false on failure.
+bool stamps_save(const std::string& path, std::vector<Stamp>& stamps);
 
 // text with {date}, {time} and {author} filled in for the moment when.
 std::string stamp_fill_text(const std::string& text, const Settings& settings, time_t when);

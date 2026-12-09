@@ -136,6 +136,17 @@ next. Milestones are described in `design.md`.
 - [ ] Owner review (later): text resizes by font size. Keep it, or switch to a text box that
       wraps its text (like Foxit's Text Box)?
 
+## Milestone 8: Snapshot stamps
+
+- [x] Design agreed (white background, page content only, snapshot alone)
+- [x] Capture: page content clipped to a box -> a small snapshot PDF (deep copy of resources)
+- [x] Writer for a new PDF file (not an update), for snapshot files
+- [x] Place: /Subtype /Stamp with /AP drawing the copied form, objects copied into the update
+- [x] Stamps hold snapshot markups (stamps.ini + %APPDATA%\Hanko\snapshots\); previews
+- [x] Snapshot tool (S): drag a box, name the new stamp; draw, move, resize, delete like others
+- [x] Tests (capture, place, render), CLI `snapshot`, GUI `--test-snapshot`
+- [ ] Owner: check a placed snapshot in Foxit
+
 ## Small: tab names
 
 - [x] Shorten long tab names so more tabs fit; full file name in a
@@ -292,3 +303,21 @@ Things learned while doing the tasks above.
   minimum doesn't block), a move or resize stops on Escape, Delete, a cleared selection or a
   tool change, the Hand cursor only when no other item has the mouse, `--test-resize` resets
   its handle per option. Not done: the full path in the tab tooltip (owner wants the name).
+- M8: A snapshot file is a one-page PDF the size of the box: a white rectangle, then /Snap, a
+  form XObject holding the source page's whole content stream with /BBox = the box in the
+  source page's space (clips) and /Matrix = page space to the box (y up), plus the page's
+  resources copied (pdf_copy: references followed, renumbered; pages and the catalog are never
+  followed). Placing copies that page into the update as the appearance form, turned by the
+  target page's /Rotate like text and fitted to /Rect.
+- M8: A snapshot of the sample's table copies its fonts: about 100 KB per placed snapshot.
+  Each placed copy carries its own objects (no sharing between placements yet).
+- M8: Markup carries the snapshot PDF bytes (Markup::snapshot) so drawing and writing need
+  nothing else; stamps.ini keeps the file name (`kind = snapshot`, `file = ...`), the files sit
+  in `snapshots\` next to it. Deleting a stamp leaves its snapshot file (harmless).
+- M8: CLI `snapshot <from.pdf> <page> <x> <y> <w> <h> <in.pdf> <out.pdf> <page> <x> <y>`; GUI
+  `--test-snapshot x y width height px py` (page 1, names it "Test snapshot", places it).
+- M8 review fixes: an unreadable snapshot file keeps its stamp's reference (left out only when
+  placing), placed copies don't carry the stamp's file name, non-finite numbers are refused, a
+  snapshot drag released elsewhere is dropped, pdf_write_new checks the object numbers. Left
+  for later: placed copies of one snapshot don't share objects (each carries its fonts); a
+  resize re-renders the snapshot every frame; unused snapshot files aren't removed.

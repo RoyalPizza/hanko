@@ -16,6 +16,10 @@ bool file_write_all(const std::string& path, const std::vector<uint8_t>& data);
 // True if a file (not a folder) exists at path (UTF-8).
 bool file_exists(const std::string& path);
 
+// Creates a folder (and its parents) if it doesn't exist. path is UTF-8. Returns false if it
+// can't.
+bool file_make_folder(const std::string& path);
+
 // The folder the running executable is in, with a trailing backslash, or "" if unknown.
 std::string file_executable_folder();
 

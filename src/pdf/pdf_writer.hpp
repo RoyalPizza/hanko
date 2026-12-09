@@ -31,6 +31,14 @@ int pdf_update_add(PdfUpdate& update, const PdfObject& object);
 // Replaces existing object number with object.
 void pdf_update_replace(PdfUpdate& update, int number, int generation, const PdfObject& object);
 
+// Starts the objects of a new file (pdf_write_new): numbers from 1.
+void pdf_update_init_new(PdfUpdate& update);
+
+// Writes a new PDF file (not an update) holding update's objects, numbered 1 to n with no
+// gaps, with root_number as its catalog. A classic xref table, ISO 32000-1 §7.5. Logs and
+// returns false if the objects aren't numbered that way.
+bool pdf_write_new(const PdfUpdate& update, int root_number, std::vector<uint8_t>& out);
+
 // Builds the updated file: document's original bytes followed by the update. Uses an xref stream
 // if the file's newest xref section is one, a classic xref table otherwise. Logs and returns false
 // for files we can't safely append to (encrypted, or with a rebuilt xref).
