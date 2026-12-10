@@ -17,7 +17,7 @@ Last updated: 2026-12-10.
   follows the mouse; Save as stamp from the context menu; Tools > Settings (author, date format).
   Settings and stamps in %APPDATA%\Hanko\hanko.ini / stamps.ini.
 - M6 (Windows integration): red seal icon with a rubber stamp (assets/hanko.ico) on both exes,
-  the window and the taskbar; version info (src/version.hpp, now 1.2.0); manifest (asInvoker, Win10/11, PerMonitorV2,
+  the window and the taskbar; version info (src/version.hpp, now 1.3.0); manifest (asInvoker, Win10/11, PerMonitorV2,
   long paths, common controls); the icon font is embedded in the viewer; Help > About.
 - M7 (resize and cursors): handles on the selection (corners uniform, edges stretch, no edge
   handles with text; a new line alone gets end handles); new text scales its font size, ink and
@@ -96,8 +96,9 @@ Last updated: 2026-12-10.
   Ctrl+Z/Y, each frame checked against a model of the history). Keyboard nudging of markups
   doesn't exist; if added, the owner hasn't decided how it counts for undo. Release only when
   the owner says.
-- Branch `recent-files` (2026-12-10): recent files listed in the File menu, last 7 in
-  %APPDATA%\Hanko\recent.ini. Pushed; merge when the owner says.
+- v1.3.0 (2026-12-10): undo / redo (stress-tested), recent files listed in the File menu
+  (last 7, in %APPDATA%\Hanko\recent.ini), the resize undo fix. Branch `recent-files` merged
+  into main and deleted.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).
