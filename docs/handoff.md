@@ -90,8 +90,9 @@ Last updated: 2026-12-09.
   updated). Owner's open check: at work, make Settings > Author match what Bluebeam writes
   there (the sample shows a numeric login id).
 - Branch `next` (owner: "a branch for the next version", 2026-12-09): stamp import/export,
-  quieter Save as stamp, and stamp-preview contrast concepts (`--preview-style n`) waiting
-  for the owner's pick. Release only when the owner says.
+  quieter Save as stamp, cream cards behind stamp previews (owner's pick), drop line for
+  reordering, panning past page edges, the toolbar shaking fix. Release only when the owner
+  says.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).

@@ -277,20 +277,9 @@ end to end) and a soak mode.
       a taken name can Replace (default), Keep both ("Name (2)") or Skip. CLI export-stamps,
       import-stamps; `--test-export`, `--test-import file`
 - [x] Save as stamp only mentions {date} when the selection's text has today's date in it
-- [ ] Stamp previews are hard to read on dark panels (owner). Concepts on branch next,
-      `--preview-style n`: 1 light halo, 2 lighter ink, 3 cream card, 4 grey card, 5 and 6 a
-      slightly and a clearly lighter panel (owner:
-      not white). docs/ui-concepts/stamp-previews.png. Owner to pick one.
-- [x] Reordering stamps shows a line where the stamp will go (above or below the stamp under
-      the mouse); drop areas cover the gaps between stamps. `--test-drag-drop`
-- [x] Pages can be panned 150 px (at 100%) past their edges: above and below always, left
-      and right once the pages are wider than the view (not at fit width). Opening still
-      shows the first page's top. `--test-scroll x y`
-- [x] Fixed: the toolbar and tabs shook up and down (owner). The main window was 6 px taller
-      than its area (item spacing after the status bar) and the page view passes the wheel on
-      (it zooms instead), so wheel or touchpad nudges scrolled the main window 0..6 px. The
-      main window now has NoScrollWithMouse. Found by logging the scroll with injected wheel
-      events (`--test-mouse x y`); screen captures are black while the PC is locked.
+- [x] Stamp previews sit on a cream paper card (owner's pick of 6 concepts, not white), in
+      every theme, so any ink reads on dark panels. The card is part of the entry (clickable,
+      no overlap). Concepts kept in docs/ui-concepts/stamp-previews.png, stamp-panel-tint.png.
 - [ ] Owner: try the themes on real files
 
 ## Notes
