@@ -10,8 +10,6 @@
 
 #include "imgui.h"
 
-#include <windows.h>
-
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
@@ -113,7 +111,7 @@ bool editor_open(DocumentTab& tab, const std::string& path)
 {
     Viewer viewer;
     viewer.dpi_scale = tab.viewer.dpi_scale;
-    ULONGLONG started = GetTickCount64();
+    clock_t started = clock();
     if (!viewer_open(viewer, path))
     {
         log_error("can't open %s", path.c_str());
@@ -135,7 +133,7 @@ bool editor_open(DocumentTab& tab, const std::string& path)
     log_info("opened %s: %zu bytes, %zu pages, %zu markups, %s xref, %llu ms", path.c_str(),
              document.data.size(), document.pages.size(), tab.markups.size(),
              document.last_xref_is_stream ? "stream" : "table",
-             (unsigned long long)(GetTickCount64() - started));
+             (unsigned long long)((clock() - started) * 1000 / CLOCKS_PER_SEC));
     return true;
 }
 

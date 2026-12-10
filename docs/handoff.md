@@ -80,6 +80,9 @@ Last updated: 2026-12-09.
   corpus and soak testing that was cut short, before calling Hanko ready for real use.
   Later maybe: register for "Open with" PDFs (per-user registry, Settings button); owner
   deferred it.
+- README rewritten (2026-12-09) with screenshots in docs/screenshots, made with a throwaway
+  APPDATA of demo stamps ("J. Sample", JS initials, a made-up signature): never the owner's
+  real initials or signature in the public repo.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).
