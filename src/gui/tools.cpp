@@ -43,6 +43,17 @@ constexpr double MAX_TEXT_SIZE = 96.0;
 constexpr double MIN_LINE_WIDTH = 0.25;
 constexpr double MAX_LINE_WIDTH = 12.0;
 constexpr const char* STAMP_DRAG = "stamp";
+// Preview concepts (Tools::preview_style).
+constexpr int PREVIEW_HALO = 1;
+constexpr int PREVIEW_LIGHTER = 2;
+constexpr int PREVIEW_CREAM = 3;
+constexpr int PREVIEW_GREY = 4;
+constexpr double HALO_RADIUS = 1.5; // points around the ink
+constexpr uint8_t HALO_RGB[3] = { 232, 236, 245 };
+constexpr double LIGHTEN = 0.55;     // of the way to white
+constexpr float CARD_PADDING = 4.0f; // pixels around a preview on its card, at 100%
+constexpr ImU32 CARD_CREAM = IM_COL32(236, 228, 210, 255);
+constexpr ImU32 CARD_GREY = IM_COL32(196, 201, 214, 255);
 constexpr float DRAG_SCROLL_ZONE = 48.0f;   // pixels at the panel's top and bottom, at 100%
 constexpr float DRAG_SCROLL_SPEED = 900.0f; // pixels a second at the very edge, at 100%
 constexpr const char* SETTINGS_TITLE = "Settings";
@@ -92,6 +103,8 @@ constexpr int TOOL_BUTTON_COUNT = (int)(sizeof(TOOL_BUTTONS) / sizeof(TOOL_BUTTO
 static_assert(TOOL_BUTTON_COUNT == THEME_TOOL_COLORS, "a theme colour for every tool");
 
 static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale);
+static void add_halo(Bitmap& bitmap, int radius);
+static void lighten(Bitmap& bitmap);
 static void update_date_preview(Tools& tools, ID3D11Device* device, double scale);
 static void scroll_while_dragging(Tools& tools);
 static void draw_collapsed_panel(Tools& tools);
@@ -376,6 +389,18 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
         if (preview.view != nullptr)
         {
             ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + name_height));
+            if (tools.preview_style == PREVIEW_CREAM || tools.preview_style == PREVIEW_GREY)
+            {
+                // A card behind the preview, a little bigger than it.
+                float pad = CARD_PADDING * (float)dpi_scale;
+                ImVec2 min(top.x + pad, top.y + name_height);
+                ImVec2 max(top.x + preview_size.x + pad * 3.0f,
+                           top.y + name_height + preview_size.y + pad * 2.0f);
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    min, max, tools.preview_style == PREVIEW_CREAM ? CARD_CREAM : CARD_GREY,
+                    ImGui::GetStyle().FrameRounding);
+                ImGui::SetCursorScreenPos(ImVec2(top.x + pad * 2.0f, top.y + name_height + pad));
+            }
             ImGui::Image((ImTextureID)(intptr_t)preview.view, preview_size);
         }
         ImGui::EndGroup();
@@ -687,6 +712,14 @@ static void rebuild_previews(Tools& tools, ID3D11Device* device, double scale)
         }
         Bitmap bitmap;
         stamp_draw(tools.stamps[i], tools.settings, tools.font, scale, bitmap);
+        if (tools.preview_style == PREVIEW_HALO)
+        {
+            add_halo(bitmap, (int)(HALO_RADIUS * scale + 0.5));
+        }
+        else if (tools.preview_style == PREVIEW_LIGHTER)
+        {
+            lighten(bitmap);
+        }
         texture_create(device, bitmap, tools.previews[i]);
     }
     tools.previews_scale = scale;
@@ -1239,6 +1272,65 @@ static void update_date_preview(Tools& tools, ID3D11Device* device, double scale
     tools.date_preview_y = (float)area.y0;
     tools.date_preview_scale = scale;
     tools.date_preview_key = key;
+}
+
+// A light outline around the ink: every pixel within radius of ink gets the halo colour, under
+// the ink.
+static void add_halo(Bitmap& bitmap, int radius)
+{
+    int w = bitmap.width;
+    int h = bitmap.height;
+    std::vector<uint8_t> reach((size_t)w * (size_t)h, 0);
+    for (int y = 0; y < h; y++)
+    {
+        for (int x = 0; x < w; x++)
+        {
+            uint8_t most = 0;
+            for (int dy = -radius; dy <= radius; dy++)
+            {
+                for (int dx = -radius; dx <= radius; dx++)
+                {
+                    int sx = x + dx;
+                    int sy = y + dy;
+                    if (sx < 0 || sy < 0 || sx >= w || sy >= h ||
+                        dx * dx + dy * dy > radius * radius)
+                    {
+                        continue;
+                    }
+                    uint8_t a = bitmap.pixels[((size_t)sy * w + sx) * 4 + 3];
+                    most = a > most ? a : most;
+                }
+            }
+            reach[(size_t)y * w + x] = most;
+        }
+    }
+    for (size_t i = 0; i < reach.size(); i++)
+    {
+        uint8_t* p = &bitmap.pixels[i * 4];
+        double ink = p[3] / 255.0;
+        double halo = reach[i] / 255.0;
+        double alpha = ink + halo * (1.0 - ink);
+        for (int c = 0; c < 3; c++)
+        {
+            double value =
+                alpha > 0.0 ? (p[c] * ink + HALO_RGB[c] * halo * (1.0 - ink)) / alpha : 0.0;
+            p[c] = (uint8_t)(value + 0.5);
+        }
+        p[3] = (uint8_t)(alpha * 255.0 + 0.5);
+    }
+}
+
+// The ink drawn lighter, part of the way to white.
+static void lighten(Bitmap& bitmap)
+{
+    for (size_t i = 0; i + 3 < bitmap.pixels.size(); i += 4)
+    {
+        for (int c = 0; c < 3; c++)
+        {
+            uint8_t& value = bitmap.pixels[i + c];
+            value = (uint8_t)(value + (255 - value) * LIGHTEN + 0.5);
+        }
+    }
 }
 
 static void copy_text(char* buffer, size_t size, const std::string& text)

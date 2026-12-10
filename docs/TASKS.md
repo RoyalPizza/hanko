@@ -277,6 +277,9 @@ end to end) and a soak mode.
       a taken name can Replace (default), Keep both ("Name (2)") or Skip. CLI export-stamps,
       import-stamps; `--test-export`, `--test-import file`
 - [x] Save as stamp only mentions {date} when the selection's text has today's date in it
+- [ ] Stamp previews are hard to read on dark panels (owner). Concepts on branch next,
+      `--preview-style n`: 1 light halo, 2 lighter ink, 3 cream card, 4 grey card (owner:
+      not white). docs/ui-concepts/stamp-previews.png. Owner to pick one.
 - [ ] Owner: try the themes on real files
 
 ## Notes

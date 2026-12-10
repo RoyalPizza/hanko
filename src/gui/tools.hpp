@@ -82,6 +82,9 @@ struct Tools
     std::vector<std::vector<Point>> signature_strokes;
     char signature_name[MAX_STAMP_NAME] = {};
 
+    // Concepts for readable previews on dark panels (branch next, --preview-style n): 0 as
+    // drawn, 1 a light halo around the ink, 2 lighter ink, 3 a cream card, 4 a grey card.
+    int preview_style = 0;
     bool drag_scrolling = false; // the panel is scrolling under a dragged stamp: keep drawing
     int rename_index = -1;       // stamp being renamed from the panel
     int delete_index = -1;       // stamp waiting for "Delete?" to be answered

@@ -2178,6 +2178,14 @@ static void read_command_line()
             i++;
             continue;
         }
+        if (argument == "--preview-style" && values_follow(arguments, count, i, 1))
+        {
+            std::string number;
+            utf8_from_wide(arguments[i + 1], number);
+            gui.tools.preview_style = atoi(number.c_str());
+            i++;
+            continue;
+        }
         if (argument == "--test-export")
         {
             tools_begin_export(gui.tools);
