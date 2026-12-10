@@ -271,6 +271,12 @@ end to end) and a soak mode.
       what it holds, its size. A stamp's author is written into each copy placed from it;
       replacing a stamp keeps it. CLAUDE.md's rule now allows this (owner, 2026-12-09):
       the author of a placed markup is still never edited. `--test-stamp-properties n`
+- [x] Stamp import/export (branch next): File > Export Stamps (tick which) writes one
+      .hanko-stamps file (the stamps file's INI with a [hanko] header, snapshots' PDFs inside
+      as hex, authors kept); File > Import Stamps or dropping the file lists its stamps, and
+      a taken name can Replace (default), Keep both ("Name (2)") or Skip. CLI export-stamps,
+      import-stamps; `--test-export`, `--test-import file`
+- [x] Save as stamp only mentions {date} when the selection's text has today's date in it
 - [ ] Owner: try the themes on real files
 
 ## Notes

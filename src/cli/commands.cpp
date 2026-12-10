@@ -554,6 +554,70 @@ int command_add_page(const std::vector<std::string>& arguments)
     return EXIT_OK;
 }
 
+int command_export_stamps(const std::vector<std::string>& arguments)
+{
+    if (arguments.empty())
+    {
+        log_error("usage: hanko-cli export-stamps <out.hanko-stamps> [stamp name]...");
+        return EXIT_FAILED;
+    }
+    std::vector<Stamp> stamps;
+    if (!stamps_load(stamps_path(), stamps))
+    {
+        stamps_default(stamps);
+    }
+    std::vector<Stamp> chosen;
+    for (size_t i = 1; i < arguments.size(); i++)
+    {
+        int index = stamps_find(stamps, arguments[i]);
+        if (index < 0)
+        {
+            log_error("no stamp named \"%s\"", arguments[i].c_str());
+            return EXIT_FAILED;
+        }
+        chosen.push_back(stamps[(size_t)index]);
+    }
+    if (arguments.size() == 1)
+    {
+        chosen = stamps;
+    }
+    if (!stamps_export(arguments[0], chosen))
+    {
+        return EXIT_FAILED;
+    }
+    log_output("exported %zu stamps to %s", chosen.size(), arguments[0].c_str());
+    return EXIT_OK;
+}
+
+int command_import_stamps(const std::vector<std::string>& arguments)
+{
+    if (arguments.size() != 1)
+    {
+        log_error("usage: hanko-cli import-stamps <file.hanko-stamps>");
+        return EXIT_FAILED;
+    }
+    std::vector<Stamp> imported;
+    if (!stamps_import(arguments[0], imported))
+    {
+        return EXIT_FAILED;
+    }
+    std::vector<Stamp> stamps;
+    if (!stamps_load(stamps_path(), stamps))
+    {
+        stamps_default(stamps);
+    }
+    for (const Stamp& stamp : imported)
+    {
+        stamps_put(stamps, stamp);
+    }
+    if (!stamps_save(stamps_path(), stamps))
+    {
+        return EXIT_FAILED;
+    }
+    log_output("imported %zu stamps into %s", imported.size(), stamps_path().c_str());
+    return EXIT_OK;
+}
+
 int command_test(const std::vector<std::string>& arguments)
 {
     if (!arguments.empty())

@@ -168,6 +168,7 @@ static void test_markup_write(TestRun& run);
 static void test_lines_and_stamps(TestRun& run);
 static void test_signature_stamp(TestRun& run);
 static void test_insert_pages(TestRun& run);
+static void test_stamps_export(TestRun& run);
 static void test_insert_pages_broken_tree(TestRun& run);
 static void test_markup_resize(TestRun& run);
 static void test_snapshots(TestRun& run);
@@ -209,6 +210,7 @@ int tests_run()
     test_lines_and_stamps(run);
     test_signature_stamp(run);
     test_insert_pages(run);
+    test_stamps_export(run);
     test_markup_resize(run);
     test_snapshots(run);
     test_images(run);
@@ -1205,6 +1207,65 @@ static void test_insert_pages(TestRun& run)
           "insert pages: a markup on the new page belongs to it");
 
     test_insert_pages_broken_tree(run);
+}
+
+// Export files: stamps with authors and a snapshot go out and come back whole; other INI
+// files aren't taken for one; damaged snapshot data is dropped, not used.
+static void test_stamps_export(TestRun& run)
+{
+    std::vector<Stamp> stamps;
+    stamps_default(stamps);
+    stamps[0].author = "Someone";
+    Stamp snapshot;
+    snapshot.name = "Logo";
+    Markup copy;
+    copy.kind = MarkupKind::SNAPSHOT;
+    copy.width = 40.0;
+    copy.height = 20.0;
+    copy.snapshot_file = "snapshot-1.pdf";
+    for (int i = 0; i < 300; i++)
+    {
+        copy.snapshot.push_back((uint8_t)(i * 7));
+    }
+    snapshot.markups.push_back(copy);
+    stamps.push_back(snapshot);
+
+    IniFile file;
+    stamps_to_export_ini(stamps, file);
+    IniFile reread;
+    ini_parse(ini_format(file), reread);
+    std::vector<Stamp> back;
+    check(run,
+          stamps_from_export_ini(reread, back) && back.size() == 2 &&
+              back[0].author == "Someone" && back[1].markups.size() == 1 &&
+              back[1].markups[0].snapshot == copy.snapshot &&
+              back[1].markups[0].snapshot_file.empty(),
+          "stamps export: authors and snapshot data come back, the snapshot without a file");
+
+    IniFile plain;
+    stamps_to_ini(stamps, plain);
+    std::vector<Stamp> not_export;
+    check(run, !stamps_from_export_ini(plain, not_export),
+          "stamps export: a plain stamps file isn't taken for an export file");
+
+    std::string damaged = ini_format(file);
+    size_t data = damaged.find("data = ");
+    if (data != std::string::npos)
+    {
+        damaged[data + 7] = 'Z';
+    }
+    IniFile damaged_file;
+    ini_parse(damaged, damaged_file);
+    std::vector<Stamp> damaged_back;
+    check(run,
+          data != std::string::npos && stamps_from_export_ini(damaged_file, damaged_back) &&
+              damaged_back.size() == 2 && damaged_back[1].markups[0].snapshot.empty(),
+          "stamps export: damaged snapshot data is dropped");
+
+    check(run,
+          stamps_unique_name(stamps, "Logo") == "Logo (2)" &&
+              stamps_unique_name(stamps, "New") == "New",
+          "stamps export: a taken name gets (2)");
 }
 
 // A damaged page tree: the root says the catalog is its parent, the inner node has no /Count

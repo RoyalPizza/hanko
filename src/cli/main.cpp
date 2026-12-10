@@ -18,6 +18,8 @@ enum class Command
     SNAPSHOT,
     SAVE_STAMP,
     ADD_PAGE,
+    EXPORT_STAMPS,
+    IMPORT_STAMPS,
     TEST,
 };
 
@@ -60,6 +62,13 @@ constexpr CommandInfo COMMANDS[] = {
       .command = Command::ADD_PAGE,
       .usage = "add-page <in.pdf> <out.pdf> <after page>...   add blank pages, each after "
                "the page given (numbered as the pages are then)" },
+    { .name = "export-stamps",
+      .command = Command::EXPORT_STAMPS,
+      .usage = "export-stamps <out.hanko-stamps> [stamp name]...   the stamps (all if none "
+               "named) into one file" },
+    { .name = "import-stamps",
+      .command = Command::IMPORT_STAMPS,
+      .usage = "import-stamps <file.hanko-stamps>   add its stamps; same names are replaced" },
     { .name = "test",
       .command = Command::TEST,
       .usage = "test                              run the built-in tests" },
@@ -148,6 +157,12 @@ static int run_command(Command command, const std::vector<std::string>& argument
 
         case Command::ADD_PAGE:
             return command_add_page(arguments);
+
+        case Command::EXPORT_STAMPS:
+            return command_export_stamps(arguments);
+
+        case Command::IMPORT_STAMPS:
+            return command_import_stamps(arguments);
 
         case Command::TEST:
             return command_test(arguments);

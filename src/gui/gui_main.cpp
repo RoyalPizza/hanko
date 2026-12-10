@@ -21,6 +21,7 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -51,6 +52,11 @@ constexpr const char* ERROR_TITLE = "Hanko";
 constexpr const char* CLOSE_TITLE = "Unsaved changes";
 constexpr const char* QUIT_TITLE = "Quit Hanko";
 constexpr const char* TAB_LIST_POPUP = "open files";
+constexpr const wchar_t* PDF_OPEN_FILTER = L"PDF files (*.pdf)\0*.pdf\0All files (*.*)\0*.*\0";
+constexpr const wchar_t* PDF_SAVE_FILTER = L"PDF files (*.pdf)\0*.pdf\0";
+constexpr const wchar_t* STAMPS_FILTER = L"Hanko stamps (*.hanko-stamps)\0*.hanko-stamps\0";
+constexpr const wchar_t* STAMPS_EXTENSION_WIDE = L"hanko-stamps";
+constexpr const char* STAMPS_EXPORT_NAME = "Stamps.hanko-stamps"; // suggested file name
 // The UI fonts by ThemeFont, from the Windows fonts folder, each with a second font merged
 // in for the glyphs it lacks or leaves out: Japanese text for Segoe UI, and for the Japanese
 // textbook font the backslash and tilde, which it draws as yen and overline (JIS X 0201).
@@ -232,7 +238,12 @@ static void queue_close_all();
 static void close_tab(int index);
 static void show_error(const std::string& message);
 static void open_file_dialog();
+static bool ask_open_file(const wchar_t* filter, std::string& path);
 static bool save_file_dialog(std::string& path);
+static bool ask_save_file(const wchar_t* filter, const wchar_t* extension, std::string& path);
+static void import_stamps(const std::string& path);
+static void export_stamps();
+static bool is_stamps_file(const std::string& path);
 static void read_command_line();
 static bool hand_to_running_hanko();
 static void log_start();
@@ -730,7 +741,19 @@ static void run_frame()
     files.swap(gui.pending_files);
     for (const std::string& path : files)
     {
-        open_file(path);
+        if (is_stamps_file(path))
+        {
+            import_stamps(path);
+        }
+        else
+        {
+            open_file(path);
+        }
+    }
+    if (gui.tools.export_request)
+    {
+        gui.tools.export_request = false;
+        export_stamps();
     }
     close_queued_tabs();
 
@@ -906,6 +929,19 @@ static void draw_menu()
         if (ImGui::MenuItem("Close", "Ctrl+W", false, open))
         {
             request_close_tab(gui.active);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Import Stamps..."))
+        {
+            std::string path;
+            if (ask_open_file(STAMPS_FILTER, path))
+            {
+                import_stamps(path);
+            }
+        }
+        if (ImGui::MenuItem("Export Stamps...", nullptr, false, !gui.tools.stamps.empty()))
+        {
+            tools_begin_export(gui.tools);
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4"))
@@ -1833,29 +1869,89 @@ static void show_error(const std::string& message)
 // The standard Windows open dialog, PDFs only.
 static void open_file_dialog()
 {
-    std::vector<wchar_t> file_name(DIALOG_PATH_BUFFER);
-    OPENFILENAMEW dialog = {};
-    dialog.lStructSize = sizeof(dialog);
-    dialog.hwndOwner = gui.hwnd;
-    dialog.lpstrFilter = L"PDF files (*.pdf)\0*.pdf\0All files (*.*)\0*.*\0";
-    dialog.lpstrFile = file_name.data();
-    dialog.nMaxFile = (DWORD)file_name.size();
-    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-    if (!GetOpenFileNameW(&dialog))
-    {
-        return; // cancelled
-    }
-
     std::string path;
-    if (utf8_from_wide(file_name.data(), path))
+    if (ask_open_file(PDF_OPEN_FILTER, path))
     {
         open_file(path);
     }
 }
 
+// Reads a stamps file and opens the Import window for it, or shows why it can't.
+static void import_stamps(const std::string& path)
+{
+    log_clear_last_error();
+    std::vector<Stamp> stamps;
+    if (!stamps_import(path, stamps))
+    {
+        show_error("Can't import stamps from " + path + "\n\n" + log_last_error());
+        return;
+    }
+    log_info("read %zu stamps from %s", stamps.size(), path.c_str());
+    tools_begin_import(gui.tools, path, stamps);
+}
+
+// The stamps chosen in the Export window, into a file the person picks.
+static void export_stamps()
+{
+    std::vector<Stamp> stamps;
+    tools_export_choice(gui.tools, stamps);
+    std::string path = STAMPS_EXPORT_NAME;
+    if (stamps.empty() || !ask_save_file(STAMPS_FILTER, STAMPS_EXTENSION_WIDE, path))
+    {
+        return;
+    }
+    log_clear_last_error();
+    if (!stamps_export(path, stamps))
+    {
+        show_error("Can't export stamps to " + path + "\n\n" + log_last_error());
+        return;
+    }
+    log_info("exported %zu stamps to %s", stamps.size(), path.c_str());
+}
+
+// True for a file whose name ends in .hanko-stamps.
+static bool is_stamps_file(const std::string& path)
+{
+    std::string ending = std::string(".") + STAMPS_EXPORT_EXTENSION;
+    if (path.size() < ending.size())
+    {
+        return false;
+    }
+    std::string tail = path.substr(path.size() - ending.size());
+    for (char& c : tail)
+    {
+        c = (char)tolower((unsigned char)c);
+    }
+    return tail == ending;
+}
+
+// The standard Windows open dialog with filter. False if cancelled.
+static bool ask_open_file(const wchar_t* filter, std::string& path)
+{
+    std::vector<wchar_t> file_name(DIALOG_PATH_BUFFER);
+    OPENFILENAMEW dialog = {};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = gui.hwnd;
+    dialog.lpstrFilter = filter;
+    dialog.lpstrFile = file_name.data();
+    dialog.nMaxFile = (DWORD)file_name.size();
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (!GetOpenFileNameW(&dialog))
+    {
+        return false;
+    }
+    return utf8_from_wide(file_name.data(), path);
+}
+
+// Save As for a PDF.
+static bool save_file_dialog(std::string& path)
+{
+    return ask_save_file(PDF_SAVE_FILTER, L"pdf", path);
+}
+
 // The standard Windows save dialog. path is the suggested name in, the chosen one out. Returns
 // false if cancelled.
-static bool save_file_dialog(std::string& path)
+static bool ask_save_file(const wchar_t* filter, const wchar_t* extension, std::string& path)
 {
     std::vector<wchar_t> suggested;
     std::vector<wchar_t> file_name(DIALOG_PATH_BUFFER);
@@ -1866,10 +1962,10 @@ static bool save_file_dialog(std::string& path)
     OPENFILENAMEW dialog = {};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = gui.hwnd;
-    dialog.lpstrFilter = L"PDF files (*.pdf)\0*.pdf\0";
+    dialog.lpstrFilter = filter;
     dialog.lpstrFile = file_name.data();
     dialog.nMaxFile = (DWORD)file_name.size();
-    dialog.lpstrDefExt = L"pdf";
+    dialog.lpstrDefExt = extension;
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&dialog))
     {
@@ -1887,7 +1983,7 @@ static bool save_file_dialog(std::string& path)
 // [--test-tab-list] [--test-hand x y grab] [--test-date-ghost x y] [--test-colors]
 // [--test-typing x y text] [--test-stamp-dialog name]
 // [--test-escape] [--test-frames n] [--test-add-page n] [--test-drag x0 y0 x1 y1]
-// [--test-stamp-properties n]
+// [--test-stamp-properties n] [--test-export] [--test-import file]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
 static void read_command_line()
@@ -2079,6 +2175,19 @@ static void read_command_line()
             std::string number;
             utf8_from_wide(arguments[i + 1], number);
             tools_stamp_properties(gui.tools, atoi(number.c_str()) - 1);
+            i++;
+            continue;
+        }
+        if (argument == "--test-export")
+        {
+            tools_begin_export(gui.tools);
+            continue;
+        }
+        if (argument == "--test-import" && values_follow(arguments, count, i, 1))
+        {
+            std::string path;
+            utf8_from_wide(arguments[i + 1], path);
+            import_stamps(path);
             i++;
             continue;
         }

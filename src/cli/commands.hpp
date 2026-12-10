@@ -42,5 +42,13 @@ int command_save_stamp(const std::vector<std::string>& arguments);
 // rotation as that page, as an incremental update.
 int command_add_page(const std::vector<std::string>& arguments);
 
+// export-stamps <out.hanko-stamps> [stamp name]...: the named stamps (all if none) from the
+// stamps file into one export file, snapshots included.
+int command_export_stamps(const std::vector<std::string>& arguments);
+
+// import-stamps <file.hanko-stamps>: adds the file's stamps to the stamps file; a stamp with the
+// same name is replaced in place.
+int command_import_stamps(const std::vector<std::string>& arguments);
+
 // test: runs the built-in tests.
 int command_test(const std::vector<std::string>& arguments);

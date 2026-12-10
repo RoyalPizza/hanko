@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+constexpr const char* STAMPS_EXPORT_EXTENSION = "hanko-stamps";
+
 // Stamps: saved groups of markups (text, ink, lines, snapshots), placed together with one click.
 // Text in a stamp may contain {date}, {time} and {author}, filled in when it is placed. Kept in
 // %APPDATA%\Hanko\stamps.ini: a [stamp] section with its name, then one [markup] section per
@@ -53,6 +55,27 @@ int stamps_find(const std::vector<Stamp>& stamps, const std::string& name);
 // same number key, and its author unless the new one has one), or at the end. Returns its index.
 // Markups already placed from the old one are copies in their documents and don't change.
 size_t stamps_put(std::vector<Stamp>& stamps, const Stamp& stamp);
+
+// The stamps as an export file's INI: a [hanko] header, then the stamps with each
+// snapshot's PDF inside.
+void stamps_to_export_ini(const std::vector<Stamp>& stamps, IniFile& file);
+
+// Reads the stamps of an export file's INI. Logs and returns false if it isn't one or has no
+// stamps.
+bool stamps_from_export_ini(const IniFile& file, std::vector<Stamp>& stamps);
+
+// Writes stamps to an export file at path (STAMPS_EXPORT_EXTENSION): the stamps file's format,
+// with each snapshot's PDF inside it, so the one file is complete. Logs and returns false on
+// failure.
+bool stamps_export(const std::string& path, const std::vector<Stamp>& stamps);
+
+// Reads the stamps of an export file. Their snapshots come from inside it and get files of
+// their own when the stamps are next saved. Logs and returns false if it can't be read or has
+// no stamps.
+bool stamps_import(const std::string& path, std::vector<Stamp>& stamps);
+
+// name, or "name (2)", "name (3)"... if a stamp already has it.
+std::string stamps_unique_name(const std::vector<Stamp>& stamps, const std::string& name);
 
 // text with {date}, {time} and {author} filled in for the moment when.
 std::string stamp_fill_text(const std::string& text, const Settings& settings, time_t when);

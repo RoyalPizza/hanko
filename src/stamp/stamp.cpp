@@ -12,6 +12,12 @@ constexpr const char* STAMPS_FILE_NAME = "stamps.ini";
 constexpr const char* STAMP_SECTION = "stamp";
 constexpr const char* MARKUP_SECTION = "markup";
 constexpr const char* SNAPSHOTS_FOLDER = "snapshots\\";
+// An export file starts with this section, so it is recognised.
+constexpr const char* EXPORT_SECTION = "hanko";
+constexpr const char* EXPORT_CONTENT = "stamps";
+constexpr const char* EXPORT_VERSION = "1";
+constexpr int MAX_UNIQUE_NAME_TRIES = 1000;
+constexpr char HEX_DIGITS[] = "0123456789ABCDEF";
 constexpr int MAX_SNAPSHOT_NAME_TRIES = 1000;
 // The sample's markup blue (#0255D6).
 constexpr Color DEFAULT_COLOR = { 2.0 / 255.0, 85.0 / 255.0, 214.0 / 255.0 };
@@ -29,6 +35,10 @@ static std::string format_number(double value);
 static std::string replace_all(std::string text, const std::string& from, const std::string& to);
 static std::string snapshots_folder(const std::string& stamps_file);
 static bool new_snapshot_name(const std::string& folder, std::string& name);
+static void write_stamps(const std::vector<Stamp>& stamps, bool embed_snapshots, IniFile& file);
+static std::string hex_from_bytes(const std::vector<uint8_t>& bytes);
+static bool bytes_from_hex(const std::string& text, std::vector<uint8_t>& bytes);
+static int hex_value(char c);
 
 std::string stamps_path()
 {
@@ -83,6 +93,18 @@ bool stamps_from_ini(const IniFile& file, std::vector<Stamp>& stamps)
         markup.height = atof(ini_get(file, index, "height", "0").c_str());
         markup.text = ini_get(file, index, "text", "");
         markup.snapshot_file = ini_get(file, index, "file", "");
+        // An export file carries the snapshot itself; it gets a file of its own when saved.
+        std::string data = ini_get(file, index, "data", "");
+        if (markup.kind == MarkupKind::SNAPSHOT && !data.empty())
+        {
+            if (!bytes_from_hex(data, markup.snapshot))
+            {
+                log_warning("stamp \"%s\": its snapshot data is damaged",
+                            stamps.back().name.c_str());
+                markup.snapshot.clear();
+            }
+            markup.snapshot_file.clear();
+        }
         markup.font_size = atof(ini_get(file, index, "size", "10").c_str());
         markup.line_width = atof(ini_get(file, index, "line_width", "1.5").c_str());
         markup.color = color_from_hex(ini_get(file, index, "color", ""), DEFAULT_COLOR);
@@ -133,47 +155,7 @@ bool stamps_from_ini(const IniFile& file, std::vector<Stamp>& stamps)
 void stamps_to_ini(const std::vector<Stamp>& stamps, IniFile& file)
 {
     file = IniFile{};
-    for (const Stamp& stamp : stamps)
-    {
-        int section = ini_add_section(file, STAMP_SECTION);
-        ini_add(file, section, "name", stamp.name);
-        if (!stamp.author.empty())
-        {
-            ini_add(file, section, "author", stamp.author);
-        }
-        for (const Markup& markup : stamp.markups)
-        {
-            int item = ini_add_section(file, MARKUP_SECTION);
-            ini_add(file, item, "kind", kind_name(markup.kind));
-            ini_add(file, item, "x", format_number(markup.x));
-            ini_add(file, item, "y", format_number(markup.y));
-            ini_add(file, item, "width", format_number(markup.width));
-            ini_add(file, item, "height", format_number(markup.height));
-            ini_add(file, item, "color", color_to_hex(markup.color));
-            if (markup.kind == MarkupKind::TEXT)
-            {
-                ini_add(file, item, "text", markup.text);
-                ini_add(file, item, "size", format_number(markup.font_size));
-                continue;
-            }
-            if (markup.kind == MarkupKind::SNAPSHOT)
-            {
-                ini_add(file, item, "file", markup.snapshot_file);
-                continue;
-            }
-            ini_add(file, item, "line_width", format_number(markup.line_width));
-            for (const std::vector<Point>& stroke : markup.strokes)
-            {
-                std::string line;
-                for (const Point& p : stroke)
-                {
-                    line +=
-                        (line.empty() ? "" : " ") + format_number(p.x) + " " + format_number(p.y);
-                }
-                ini_add(file, item, "stroke", line);
-            }
-        }
-    }
+    write_stamps(stamps, false, file);
 }
 
 bool stamps_load(const std::string& path, std::vector<Stamp>& stamps)
@@ -265,6 +247,68 @@ size_t stamps_put(std::vector<Stamp>& stamps, const Stamp& stamp)
     }
     stamps.push_back(stamp);
     return stamps.size() - 1;
+}
+
+void stamps_to_export_ini(const std::vector<Stamp>& stamps, IniFile& file)
+{
+    file = IniFile{};
+    int header = ini_add_section(file, EXPORT_SECTION);
+    ini_add(file, header, "content", EXPORT_CONTENT);
+    ini_add(file, header, "version", EXPORT_VERSION);
+    write_stamps(stamps, true, file);
+}
+
+bool stamps_from_export_ini(const IniFile& file, std::vector<Stamp>& stamps)
+{
+    stamps.clear();
+    if (file.sections.empty() || file.sections[0] != EXPORT_SECTION ||
+        ini_get(file, 0, "content", "") != EXPORT_CONTENT)
+    {
+        log_error("this isn't a Hanko stamps file");
+        return false;
+    }
+    if (!stamps_from_ini(file, stamps))
+    {
+        log_error("the file has no stamps");
+        return false;
+    }
+    return true;
+}
+
+bool stamps_export(const std::string& path, const std::vector<Stamp>& stamps)
+{
+    IniFile file;
+    stamps_to_export_ini(stamps, file);
+    return ini_save(path, file);
+}
+
+bool stamps_import(const std::string& path, std::vector<Stamp>& stamps)
+{
+    stamps.clear();
+    IniFile file;
+    if (!ini_load(path, file))
+    {
+        log_error("can't read %s", path.c_str());
+        return false;
+    }
+    return stamps_from_export_ini(file, stamps);
+}
+
+std::string stamps_unique_name(const std::vector<Stamp>& stamps, const std::string& name)
+{
+    if (stamps_find(stamps, name) < 0)
+    {
+        return name;
+    }
+    for (int n = 2; n < MAX_UNIQUE_NAME_TRIES; n++)
+    {
+        std::string candidate = name + " (" + std::to_string(n) + ")";
+        if (stamps_find(stamps, candidate) < 0)
+        {
+            return candidate;
+        }
+    }
+    return name;
 }
 
 std::string stamp_fill_text(const std::string& text, const Settings& settings, time_t when)
@@ -587,4 +631,111 @@ static bool new_snapshot_name(const std::string& folder, std::string& name)
         }
     }
     return false;
+}
+
+// The stamps as INI sections added to file; snapshots by file name, or with their data inside
+// (embed_snapshots, for export files).
+static void write_stamps(const std::vector<Stamp>& stamps, bool embed_snapshots, IniFile& file)
+{
+    for (const Stamp& stamp : stamps)
+    {
+        int section = ini_add_section(file, STAMP_SECTION);
+        ini_add(file, section, "name", stamp.name);
+        if (!stamp.author.empty())
+        {
+            ini_add(file, section, "author", stamp.author);
+        }
+        for (const Markup& markup : stamp.markups)
+        {
+            int item = ini_add_section(file, MARKUP_SECTION);
+            ini_add(file, item, "kind", kind_name(markup.kind));
+            ini_add(file, item, "x", format_number(markup.x));
+            ini_add(file, item, "y", format_number(markup.y));
+            ini_add(file, item, "width", format_number(markup.width));
+            ini_add(file, item, "height", format_number(markup.height));
+            ini_add(file, item, "color", color_to_hex(markup.color));
+            if (markup.kind == MarkupKind::TEXT)
+            {
+                ini_add(file, item, "text", markup.text);
+                ini_add(file, item, "size", format_number(markup.font_size));
+                continue;
+            }
+            if (markup.kind == MarkupKind::SNAPSHOT)
+            {
+                if (embed_snapshots)
+                {
+                    ini_add(file, item, "data", hex_from_bytes(markup.snapshot));
+                }
+                else
+                {
+                    ini_add(file, item, "file", markup.snapshot_file);
+                }
+                continue;
+            }
+            ini_add(file, item, "line_width", format_number(markup.line_width));
+            for (const std::vector<Point>& stroke : markup.strokes)
+            {
+                std::string line;
+                for (const Point& p : stroke)
+                {
+                    line +=
+                        (line.empty() ? "" : " ") + format_number(p.x) + " " + format_number(p.y);
+                }
+                ini_add(file, item, "stroke", line);
+            }
+        }
+    }
+}
+
+static std::string hex_from_bytes(const std::vector<uint8_t>& bytes)
+{
+    static_assert(sizeof(HEX_DIGITS) == 17, "16 digits and the terminator");
+    std::string text;
+    text.reserve(bytes.size() * 2);
+    for (uint8_t byte : bytes)
+    {
+        text += HEX_DIGITS[byte >> 4];
+        text += HEX_DIGITS[byte & 0x0F];
+    }
+    return text;
+}
+
+// False if text isn't an even number of hex digits.
+static bool bytes_from_hex(const std::string& text, std::vector<uint8_t>& bytes)
+{
+    bytes.clear();
+    if (text.size() % 2 != 0)
+    {
+        return false;
+    }
+    bytes.reserve(text.size() / 2);
+    for (size_t i = 0; i < text.size(); i += 2)
+    {
+        int high = hex_value(text[i]);
+        int low = hex_value(text[i + 1]);
+        if (high < 0 || low < 0)
+        {
+            bytes.clear();
+            return false;
+        }
+        bytes.push_back((uint8_t)(high * 16 + low));
+    }
+    return true;
+}
+
+static int hex_value(char c)
+{
+    if (c >= '0' && c <= '9')
+    {
+        return c - '0';
+    }
+    if (c >= 'A' && c <= 'F')
+    {
+        return c - 'A' + 10;
+    }
+    if (c >= 'a' && c <= 'f')
+    {
+        return c - 'a' + 10;
+    }
+    return -1;
 }

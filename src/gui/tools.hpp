@@ -10,6 +10,7 @@
 
 #include <d3d11.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,14 @@ enum class Tool
     PEN,      // drag: freehand ink
     STAMP,    // click: place the chosen stamp
     SNAPSHOT, // drag a box: copy that part of the page as a new stamp
+};
+
+// What an imported stamp does when a stamp of the same name is already there.
+enum class ImportClash
+{
+    REPLACE,   // takes its place (same position and key)
+    KEEP_BOTH, // added as "name (2)"
+    SKIP,
 };
 
 constexpr int MAX_STAMP_TEXT = 512;
@@ -77,6 +86,19 @@ struct Tools
     int rename_index = -1;       // stamp being renamed from the panel
     int delete_index = -1;       // stamp waiting for "Delete?" to be answered
     char rename_buffer[MAX_STAMP_NAME] = {};
+
+    // Export: which stamps go (one flag per stamp); export_request asks the main window for
+    // the file (its save dialog), then it writes them.
+    bool show_export = false;
+    std::vector<uint8_t> export_choice;
+    bool export_request = false;
+
+    // Import: the stamps read from a file, which to take, and what each name clash does.
+    bool show_import = false;
+    std::string import_path;
+    std::vector<Stamp> import_stamps;
+    std::vector<uint8_t> import_choice;
+    std::vector<ImportClash> import_clash;
 
     // The stamp Properties window: the stamp being edited (-1: closed), its name and author.
     int properties_index = -1;
@@ -129,6 +151,15 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
 
 // Settings, the name question for "Save as stamp" and the signature pad. Call once per frame.
 void tools_draw_dialogs(Tools& tools);
+
+// Opens the Export window: pick stamps, then the main window asks for the file.
+void tools_begin_export(Tools& tools);
+
+// The stamps chosen in the Export window.
+void tools_export_choice(const Tools& tools, std::vector<Stamp>& stamps);
+
+// Opens the Import window for the stamps read from path.
+void tools_begin_import(Tools& tools, const std::string& path, const std::vector<Stamp>& stamps);
 
 // Opens the Properties window for the stamp at index: its name and its own author.
 void tools_stamp_properties(Tools& tools, int index);

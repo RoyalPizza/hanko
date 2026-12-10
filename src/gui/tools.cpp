@@ -49,6 +49,11 @@ constexpr const char* SETTINGS_TITLE = "Settings";
 constexpr const char* NAME_TITLE = "Save as stamp";
 constexpr const char* RENAME_TITLE = "Rename stamp";
 constexpr const char* STAMP_PROPERTIES_TITLE = "Stamp properties";
+constexpr const char* EXPORT_TITLE = "Export stamps";
+constexpr const char* IMPORT_TITLE = "Import stamps";
+constexpr float STAMP_LIST_WIDTH = 520.0f; // the list in Export and Import, at 100%
+constexpr float STAMP_LIST_HEIGHT = 260.0f;
+constexpr const char* CLASH_NAMES[] = { "Replace", "Keep both", "Skip" };
 constexpr double POINTS_PER_MM = 72.0 / 25.4;
 constexpr const char* DELETE_TITLE = "Delete stamp";
 constexpr const char* STAMPS_LABEL = "Stamps";
@@ -94,6 +99,9 @@ static void set_panel_collapsed(Tools& tools, bool collapsed);
 static bool panel_button(const char* icon, const char* tooltip);
 static bool draw_replace_note(const Tools& tools, const char* name);
 static void draw_stamp_properties(Tools& tools);
+static void draw_export_dialog(Tools& tools);
+static void draw_import_dialog(Tools& tools);
+static void import_chosen(Tools& tools);
 static std::string stamp_contents(const Stamp& stamp);
 static void draw_signature_dialog(Tools& tools);
 static void draw_signature_pad(Tools& tools);
@@ -424,6 +432,33 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
     }
 }
 
+void tools_begin_export(Tools& tools)
+{
+    tools.export_choice.assign(tools.stamps.size(), 1);
+    tools.show_export = true;
+}
+
+void tools_export_choice(const Tools& tools, std::vector<Stamp>& stamps)
+{
+    stamps.clear();
+    for (size_t i = 0; i < tools.stamps.size() && i < tools.export_choice.size(); i++)
+    {
+        if (tools.export_choice[i] != 0)
+        {
+            stamps.push_back(tools.stamps[i]);
+        }
+    }
+}
+
+void tools_begin_import(Tools& tools, const std::string& path, const std::vector<Stamp>& stamps)
+{
+    tools.import_path = path;
+    tools.import_stamps = stamps;
+    tools.import_choice.assign(stamps.size(), 1);
+    tools.import_clash.assign(stamps.size(), ImportClash::REPLACE);
+    tools.show_import = true;
+}
+
 void tools_stamp_properties(Tools& tools, int index)
 {
     if (index < 0 || index >= (int)tools.stamps.size())
@@ -479,8 +514,19 @@ void tools_draw_dialogs(Tools& tools)
         }
         else
         {
-            ImGui::Text("%zu markup(s). Today's date in their text becomes {date}.",
-                        tools.stamp_source.size());
+            // Only said when it happens: text with today's date in it.
+            std::string today = settings_format_date(tools.settings, time(nullptr));
+            bool dated = false;
+            for (const Markup& markup : tools.stamp_source)
+            {
+                dated = dated || (markup.kind == MarkupKind::TEXT && !today.empty() &&
+                                  markup.text.find(today) != std::string::npos);
+            }
+            if (dated)
+            {
+                ImGui::TextUnformatted("Today's date in the text becomes the date of the day "
+                                       "it is placed.");
+            }
         }
         if (ImGui::IsWindowAppearing())
         {
@@ -514,6 +560,8 @@ void tools_draw_dialogs(Tools& tools)
 
     draw_signature_dialog(tools);
     draw_stamp_properties(tools);
+    draw_export_dialog(tools);
+    draw_import_dialog(tools);
 
     // Rename a stamp.
     if (tools.rename_index >= 0)
@@ -841,6 +889,169 @@ static void draw_stamp_properties(Tools& tools)
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
+}
+
+// Export: every stamp with a box to tick, then Export... for the file.
+static void draw_export_dialog(Tools& tools)
+{
+    if (tools.show_export)
+    {
+        ImGui::OpenPopup(EXPORT_TITLE);
+        tools.show_export = false;
+    }
+    if (!ImGui::BeginPopupModal(EXPORT_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        return;
+    }
+    tools.export_choice.resize(tools.stamps.size(), 1);
+    ImGui::TextUnformatted("The stamps to put in the file, with their authors and snapshots.");
+    if (ImGui::SmallButton("All"))
+    {
+        tools.export_choice.assign(tools.stamps.size(), 1);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("None"))
+    {
+        tools.export_choice.assign(tools.stamps.size(), 0);
+    }
+    float scale = ImGui::GetStyle().FontScaleDpi;
+    int chosen = 0;
+    ImGui::BeginChild("export list", ImVec2(STAMP_LIST_WIDTH * scale, STAMP_LIST_HEIGHT * scale),
+                      ImGuiChildFlags_Borders);
+    for (size_t i = 0; i < tools.stamps.size(); i++)
+    {
+        bool on = tools.export_choice[i] != 0;
+        ImGui::PushID((int)i);
+        if (ImGui::Checkbox(tools.stamps[i].name.c_str(), &on))
+        {
+            tools.export_choice[i] = on ? 1 : 0;
+        }
+        ImGui::PopID();
+        chosen += on ? 1 : 0;
+    }
+    ImGui::EndChild();
+
+    ImGui::BeginDisabled(chosen == 0);
+    if (ImGui::Button("Export..."))
+    {
+        tools.export_request = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// Import: the file's stamps with a box to tick; a name already in the list gets a choice of
+// Replace, Keep both or Skip.
+static void draw_import_dialog(Tools& tools)
+{
+    if (tools.show_import)
+    {
+        ImGui::OpenPopup(IMPORT_TITLE);
+        tools.show_import = false;
+    }
+    if (!ImGui::BeginPopupModal(IMPORT_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        return;
+    }
+    size_t slash = tools.import_path.find_last_of("\\/");
+    std::string file_name =
+        slash == std::string::npos ? tools.import_path : tools.import_path.substr(slash + 1);
+    ImGui::Text("Stamps in %s. Things already stamped never change.", file_name.c_str());
+    float scale = ImGui::GetStyle().FontScaleDpi;
+    int chosen = 0;
+    ImGui::BeginChild("import list", ImVec2(STAMP_LIST_WIDTH * scale, STAMP_LIST_HEIGHT * scale),
+                      ImGuiChildFlags_Borders);
+    for (size_t i = 0; i < tools.import_stamps.size(); i++)
+    {
+        const Stamp& stamp = tools.import_stamps[i];
+        bool on = tools.import_choice[i] != 0;
+        ImGui::PushID((int)i);
+        if (ImGui::Checkbox(stamp.name.c_str(), &on))
+        {
+            tools.import_choice[i] = on ? 1 : 0;
+        }
+        if (!stamp.author.empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("by %s", stamp.author.c_str());
+        }
+        if (stamps_find(tools.stamps, stamp.name) >= 0)
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextLink), "already there:");
+            ImGui::SameLine();
+            int clash = (int)tools.import_clash[i];
+            ImGui::SetNextItemWidth(ImGui::CalcTextSize("Keep both").x +
+                                    ImGui::GetFrameHeight() * 2.0f);
+            if (ImGui::Combo("##clash", &clash, CLASH_NAMES, 3))
+            {
+                tools.import_clash[i] = (ImportClash)clash;
+            }
+        }
+        ImGui::PopID();
+        chosen += on ? 1 : 0;
+    }
+    ImGui::EndChild();
+
+    ImGui::BeginDisabled(chosen == 0);
+    if (ImGui::Button("Import"))
+    {
+        import_chosen(tools);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        tools.import_stamps.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// The ticked stamps go into the list: replacing, renamed, or skipped where a name is taken;
+// new ones at the end.
+static void import_chosen(Tools& tools)
+{
+    int added = 0;
+    int replaced = 0;
+    for (size_t i = 0; i < tools.import_stamps.size(); i++)
+    {
+        if (tools.import_choice[i] == 0)
+        {
+            continue;
+        }
+        Stamp stamp = tools.import_stamps[i];
+        bool taken = stamps_find(tools.stamps, stamp.name) >= 0;
+        ImportClash clash = taken ? tools.import_clash[i] : ImportClash::REPLACE;
+        switch (clash)
+        {
+            case ImportClash::SKIP:
+                continue;
+
+            case ImportClash::KEEP_BOTH:
+                stamp.name = stamps_unique_name(tools.stamps, stamp.name);
+                tools.stamps.push_back(stamp);
+                added++;
+                break;
+
+            case ImportClash::REPLACE:
+                stamps_put(tools.stamps, stamp);
+                replaced += taken ? 1 : 0;
+                added += taken ? 0 : 1;
+                break;
+        }
+    }
+    log_info("imported stamps from %s: %d added, %d replaced", tools.import_path.c_str(), added,
+             replaced);
+    tools.stamps_changed = true;
+    tools.import_stamps.clear();
 }
 
 // What a stamp is made of, for its properties: "Text: APPROVED", "Ink", or a list of kinds.
