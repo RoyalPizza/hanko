@@ -6,6 +6,7 @@
 #include "gui/tools.hpp"
 #include "gui/undo_stress.hpp"
 #include "log.hpp"
+#include "recent.hpp"
 #include "render/bitmap.hpp"
 #include "utf8.hpp"
 
@@ -184,6 +185,9 @@ struct Gui
     // the file until then, so memory and handles can be watched from outside.
     ULONGLONG soak_end = 0;
     int soak_frame = 0;
+    // File > Open Recent, newest first. Test runs don't change it unless --test-recent.
+    std::vector<std::string> recent_files;
+    bool remember_files = true;
     UndoStress undo_stress; // --test-undo-stress gestures out.pdf
     int undo_stress_gestures = 0;
     std::string undo_stress_out;
@@ -233,6 +237,9 @@ static void draw_status_bar(float height);
 static void draw_dialogs();
 static void handle_shortcuts();
 static void open_file(const std::string& path);
+static void remember_file(const std::string& path);
+static void draw_recent_menu();
+static void open_recent(std::string path);
 static bool save_tab(DocumentTab& tab, bool choose_file);
 static void request_close_tab(int index);
 static void close_queued_tabs();
@@ -320,6 +327,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     setup_imgui(dpi_scale);
     gui.dpi_scale = dpi_scale;
     tools_init(gui.tools);
+    recent_load(recent_path(), gui.recent_files);
     Theme theme = Theme::MATSURI;
     if (!theme_from_key(gui.tools.settings.theme, theme))
     {
@@ -944,6 +952,7 @@ static void draw_menu()
         {
             open_file_dialog();
         }
+        draw_recent_menu();
         if (ImGui::MenuItem("Save", "Ctrl+S", false, open))
         {
             save_tab(*tab, false);
@@ -1731,6 +1740,7 @@ static void open_file(const std::string& path)
         if (file_same(gui.tabs[i].viewer.path, path))
         {
             gui.select_tab = (int)i;
+            remember_file(path);
             return;
         }
     }
@@ -1747,6 +1757,77 @@ static void open_file(const std::string& path)
     gui.tabs.push_back(std::move(tab));
     gui.select_tab = (int)gui.tabs.size() - 1;
     gui.active = gui.select_tab;
+    remember_file(path);
+}
+
+// Puts the file at the top of File > Open Recent. The list is read again first, so files
+// opened in another Hanko window since aren't lost.
+static void remember_file(const std::string& path)
+{
+    if (!gui.remember_files)
+    {
+        return;
+    }
+    std::string list = recent_path();
+    recent_load(list, gui.recent_files);
+    recent_add(gui.recent_files, path);
+    recent_save(list, gui.recent_files);
+}
+
+// File > Open Recent: each file by name (its folder in a tooltip), then Clear Recent. A file
+// that no longer exists is taken off the list when chosen.
+static void draw_recent_menu()
+{
+    if (!ImGui::BeginMenu("Open Recent", !gui.recent_files.empty()))
+    {
+        return;
+    }
+    std::string chosen;
+    for (size_t i = 0; i < gui.recent_files.size(); i++)
+    {
+        const std::string& path = gui.recent_files[i];
+        size_t slash = path.find_last_of("\\/");
+        std::string label = std::to_string(i + 1) + "  " +
+                            (slash == std::string::npos ? path : path.substr(slash + 1)) +
+                            "##recent" + std::to_string(i);
+        if (ImGui::MenuItem(label.c_str()))
+        {
+            chosen = path;
+        }
+        ImGui::SetItemTooltip("%s", path.c_str());
+    }
+    ImGui::Separator();
+    bool clear = ImGui::MenuItem("Clear Recent");
+    ImGui::EndMenu();
+
+    if (clear)
+    {
+        gui.recent_files.clear();
+        if (gui.remember_files)
+        {
+            recent_save(recent_path(), gui.recent_files);
+        }
+    }
+    if (!chosen.empty())
+    {
+        open_recent(chosen);
+    }
+}
+
+// Opens a file from the recent list; one that no longer exists is taken off it instead.
+static void open_recent(std::string path)
+{
+    if (!file_exists(path))
+    {
+        if (gui.remember_files)
+        {
+            recent_remove(gui.recent_files, path);
+            recent_save(recent_path(), gui.recent_files);
+        }
+        show_error(path + "\n\nThis file no longer exists. It was taken off the recent list.");
+        return;
+    }
+    open_file(path);
 }
 
 // Saves the tab to its file, or asks for a new file first (Save As). Shows an error and
@@ -1774,6 +1855,10 @@ static bool save_tab(DocumentTab& tab, bool choose_file)
     {
         show_error("Can't save " + path + "\n\n" + log_last_error());
         return false;
+    }
+    if (choose_file)
+    {
+        remember_file(path); // Save As: the new file is the one to come back to
     }
     return true;
 }
@@ -2034,7 +2119,8 @@ static bool ask_save_file(const wchar_t* filter, const wchar_t* extension, std::
 // [--test-typing x y text] [--test-stamp-dialog name]
 // [--test-escape] [--test-frames n] [--test-add-page n] [--test-drag x0 y0 x1 y1]
 // [--test-drag-drop x0 y0 x1 y1] [--test-scroll x y] [--test-mouse x y]
-// [--test-undo n] [--test-redo n] [--test-undo-stress gestures out.pdf]
+// [--test-undo n] [--test-redo n] [--test-undo-stress gestures out.pdf] [--test-recent]
+// [--test-open-recent n]
 // [--test-stamp-properties n] [--test-export] [--test-import file]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
@@ -2049,6 +2135,7 @@ static void read_command_line()
 
     std::vector<std::string> files; // each opens in its own tab; the last is selected
     bool close_others = false;
+    int open_recent_number = 0;            // --test-open-recent n: File > Open Recent's nth
     int undo_steps = 0;                    // --test-undo n, after the placements
     int redo_steps = 0;                    // --test-redo n, after those
     std::vector<int> insert_after;         // --test-add-page n (1-based), in order
@@ -2262,6 +2349,18 @@ static void read_command_line()
             utf8_from_wide(arguments[++i], gui.undo_stress_out);
             continue;
         }
+        if (argument == "--test-open-recent" && values_follow(arguments, count, i, 1))
+        {
+            std::string number;
+            utf8_from_wide(arguments[++i], number);
+            open_recent_number = atoi(number.c_str());
+            continue;
+        }
+        if (argument == "--test-recent")
+        {
+            gui.remember_files = true;
+            continue;
+        }
         if (argument == "--test-escape")
         {
             gui.test_escape = true;
@@ -2420,6 +2519,10 @@ static void read_command_line()
     for (const std::string& file : files)
     {
         open_file(file);
+    }
+    if (open_recent_number > 0 && open_recent_number <= (int)gui.recent_files.size())
+    {
+        open_recent(gui.recent_files[(size_t)open_recent_number - 1]);
     }
     DocumentTab* tab = active_tab();
     if (tab == nullptr)
@@ -2625,6 +2728,7 @@ static bool hand_to_running_hanko()
     LocalFree(arguments);
 
     gui.test_run = options;
+    gui.remember_files = !options; // a test run leaves the recent list alone
 
     // Kept for the life of the process; Windows closes it at exit.
     CreateMutexW(nullptr, FALSE, INSTANCE_MUTEX);

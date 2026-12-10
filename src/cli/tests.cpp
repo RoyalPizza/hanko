@@ -17,6 +17,7 @@
 #include "render/stroke.hpp"
 #include "ini.hpp"
 #include "pdf/pdf_date.hpp"
+#include "recent.hpp"
 #include "settings.hpp"
 #include "stamp/markup.hpp"
 #include "image/jpeg.hpp"
@@ -169,6 +170,7 @@ static void test_lines_and_stamps(TestRun& run);
 static void test_signature_stamp(TestRun& run);
 static void test_insert_pages(TestRun& run);
 static void test_stamps_export(TestRun& run);
+static void test_recent_files(TestRun& run);
 static void test_insert_pages_broken_tree(TestRun& run);
 static void test_markup_resize(TestRun& run);
 static void test_snapshots(TestRun& run);
@@ -211,6 +213,7 @@ int tests_run()
     test_signature_stamp(run);
     test_insert_pages(run);
     test_stamps_export(run);
+    test_recent_files(run);
     test_markup_resize(run);
     test_snapshots(run);
     test_images(run);
@@ -1211,6 +1214,31 @@ static void test_insert_pages(TestRun& run)
 
 // Export files: stamps with authors and a snapshot go out and come back whole; other INI
 // files aren't taken for one; damaged snapshot data is dropped, not used.
+// File > Open Recent: newest first, no repeats (case and slashes ignored), at most seven.
+static void test_recent_files(TestRun& run)
+{
+    std::vector<std::string> files;
+    for (int i = 1; i <= 9; i++)
+    {
+        recent_add(files, "C:\\docs\\file" + std::to_string(i) + ".pdf");
+    }
+    check(run, files.size() == MAX_RECENT_FILES, "recent: at most seven files");
+    check(run, files.front() == "C:\\docs\\file9.pdf" && files.back() == "C:\\docs\\file3.pdf",
+          "recent: newest first, oldest dropped");
+    recent_add(files, "c:/DOCS/file5.PDF");
+    check(run, files.size() == MAX_RECENT_FILES && files.front() == "c:/DOCS/file5.PDF",
+          "recent: opening a listed file again moves it to the top");
+    size_t count = 0;
+    for (const std::string& file : files)
+    {
+        count += file.find("ile5") != std::string::npos || file.find("ILE5") != std::string::npos;
+    }
+    check(run, count == 1, "recent: no repeats");
+    recent_remove(files, "C:\\docs\\file9.pdf");
+    check(run, files.size() == MAX_RECENT_FILES - 1 && files[1] == "C:\\docs\\file8.pdf",
+          "recent: a file removed");
+}
+
 static void test_stamps_export(TestRun& run)
 {
     std::vector<Stamp> stamps;

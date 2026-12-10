@@ -96,6 +96,8 @@ Last updated: 2026-12-10.
   Ctrl+Z/Y, each frame checked against a model of the history). Keyboard nudging of markups
   doesn't exist; if added, the owner hasn't decided how it counts for undo. Release only when
   the owner says.
+- Branch `recent-files` (2026-12-10): File > Open Recent, last 7 files in
+  %APPDATA%\Hanko\recent.ini. Pushed; merge when the owner says.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).
