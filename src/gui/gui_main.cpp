@@ -75,6 +75,10 @@ constexpr const char* TYPING_FONT_FILE = "arial.ttf";
 constexpr ImWchar JIS_ROMAN_GLYPHS[] = { 0x5C, 0x5C, 0x7E, 0x7E, 0 }; // ranges, 0-ended
 constexpr float TOOLBAR_GROUP_GAP = 24.0f;
 constexpr float STAMPS_PANEL_WIDTH = 230.0f;
+constexpr int PREVIEW_PANEL_SUBTLE = 5; // preview concepts (Tools::preview_style)
+constexpr int PREVIEW_PANEL_STRONG = 6;
+constexpr float PANEL_TINT_SUBTLE = 0.12f; // of the way from the panel colour to the text colour
+constexpr float PANEL_TINT_STRONG = 0.35f;
 constexpr float STAMPS_STRIP_PADDING = 4.0f; // around the unfold button of the folded panel
 constexpr float STATUS_GAP = 24.0f;
 constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before sleeping
@@ -830,8 +834,26 @@ static void run_frame()
     {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(strip_padding, strip_padding));
     }
+    // Preview concepts 5 and 6: the panel a little or a lot lighter than the window, toward the
+    // theme's text colour.
+    bool tinted = gui.tools.preview_style == PREVIEW_PANEL_SUBTLE ||
+                  gui.tools.preview_style == PREVIEW_PANEL_STRONG;
+    if (tinted)
+    {
+        ImVec4 base = ImGui::GetStyleColorVec4(ImGuiCol_ChildBg);
+        ImVec4 text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        float t = gui.tools.preview_style == PREVIEW_PANEL_SUBTLE ? PANEL_TINT_SUBTLE
+                                                                  : PANEL_TINT_STRONG;
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(base.x + (text.x - base.x) * t,
+                                                       base.y + (text.y - base.y) * t,
+                                                       base.z + (text.z - base.z) * t, 1.0f));
+    }
     ImGui::BeginChild("stamps panel", ImVec2(panel_width, available.y - status_height),
                       ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+    if (tinted)
+    {
+        ImGui::PopStyleColor();
+    }
     if (collapsed)
     {
         ImGui::PopStyleVar();

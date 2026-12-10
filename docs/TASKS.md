@@ -278,7 +278,8 @@ end to end) and a soak mode.
       import-stamps; `--test-export`, `--test-import file`
 - [x] Save as stamp only mentions {date} when the selection's text has today's date in it
 - [ ] Stamp previews are hard to read on dark panels (owner). Concepts on branch next,
-      `--preview-style n`: 1 light halo, 2 lighter ink, 3 cream card, 4 grey card (owner:
+      `--preview-style n`: 1 light halo, 2 lighter ink, 3 cream card, 4 grey card, 5 and 6 a
+      slightly and a clearly lighter panel (owner:
       not white). docs/ui-concepts/stamp-previews.png. Owner to pick one.
 - [x] Reordering stamps shows a line where the stamp will go (above or below the stamp under
       the mouse); drop areas cover the gaps between stamps. `--test-drag-drop`
