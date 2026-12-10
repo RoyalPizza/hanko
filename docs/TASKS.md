@@ -293,13 +293,14 @@ end to end) and a soak mode.
       and fixed: a click on a resize handle, or a resize that changed nothing (held at the
       smallest size), added an empty step and dropped the redo history. A resize is now
       recorded from its first frame that changes a markup.
-- [x] File > Open Recent: the last 7 files opened (or saved with Save As), newest first, in
-      %APPDATA%\Hanko\recent.ini (`[recent]`, `file = path` lines; src/recent.cpp). Reopening
-      a listed file moves it to the top (paths compared ignoring case and slash style). The
-      list is read again before each change, so two windows don't lose each other's files. A
-      file that no longer exists is taken off when chosen, with a message. Clear Recent empties
-      it. Test runs leave it alone unless `--test-recent`; `--test-open-recent n` picks the
-      nth. CLI test `recent:` checks.
+- [x] Recent files, listed in the File menu itself (owner: no Open Recent submenu): the last 7
+      files opened (or saved with Save As), newest first, in %APPDATA%\Hanko\recent.ini
+      (`[recent]`, `file = path` lines; src/recent.cpp). Reopening a listed file moves it to
+      the top (paths compared ignoring case and slash style). The list is read again before
+      each change, so two windows don't lose each other's files. Files no longer there are
+      dropped at startup and each time the File menu opens (and, with a message, if one goes
+      between). Test runs leave it alone unless `--test-recent`; `--test-open-recent n` picks
+      the nth. CLI test `recent:` checks.
 - [ ] Owner: try the themes on real files
 
 ## Notes
