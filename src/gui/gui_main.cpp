@@ -795,9 +795,14 @@ static void run_frame()
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
+    // NoScrollWithMouse: the page view uses the wheel to zoom, and Dear ImGui passes a wheel a
+    // window doesn't use on to the window around it. The main window is a few pixels taller
+    // than its content area (item spacing after the status bar), so it would scroll and shake
+    // the toolbar and tabs.
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar |
-                             ImGuiWindowFlags_NoBringToFrontOnFocus;
+                             ImGuiWindowFlags_NoBringToFrontOnFocus |
+                             ImGuiWindowFlags_NoScrollWithMouse;
     // Room above the menus. Dear ImGui has no public setting for it; this is what
     // BeginMainMenuBar does for its safe area.
     ImGuiContext* context = ImGui::GetCurrentContext();
@@ -1987,7 +1992,7 @@ static bool ask_save_file(const wchar_t* filter, const wchar_t* extension, std::
 // [--test-tab-list] [--test-hand x y grab] [--test-date-ghost x y] [--test-colors]
 // [--test-typing x y text] [--test-stamp-dialog name]
 // [--test-escape] [--test-frames n] [--test-add-page n] [--test-drag x0 y0 x1 y1]
-// [--test-drag-drop x0 y0 x1 y1] [--test-scroll x y]
+// [--test-drag-drop x0 y0 x1 y1] [--test-scroll x y] [--test-mouse x y]
 // [--test-stamp-properties n] [--test-export] [--test-import file]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
@@ -2181,6 +2186,18 @@ static void read_command_line()
                 utf8_from_wide(arguments[i + 1 + k], value);
                 scroll_to[k] = (float)atof(value.c_str());
             }
+            i += 2;
+            continue;
+        }
+        if (argument == "--test-mouse" && values_follow(arguments, count, i, 2))
+        {
+            std::string x;
+            std::string y;
+            utf8_from_wide(arguments[i + 1], x);
+            utf8_from_wide(arguments[i + 2], y);
+            gui.test_mouse = true;
+            gui.test_mouse_x = (float)atof(x.c_str());
+            gui.test_mouse_y = (float)atof(y.c_str());
             i += 2;
             continue;
         }

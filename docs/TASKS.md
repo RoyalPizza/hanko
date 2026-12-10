@@ -285,6 +285,11 @@ end to end) and a soak mode.
 - [x] Pages can be panned 150 px (at 100%) past their edges: above and below always, left
       and right once the pages are wider than the view (not at fit width). Opening still
       shows the first page's top. `--test-scroll x y`
+- [x] Fixed: the toolbar and tabs shook up and down (owner). The main window was 6 px taller
+      than its area (item spacing after the status bar) and the page view passes the wheel on
+      (it zooms instead), so wheel or touchpad nudges scrolled the main window 0..6 px. The
+      main window now has NoScrollWithMouse. Found by logging the scroll with injected wheel
+      events (`--test-mouse x y`); screen captures are black while the PC is locked.
 - [ ] Owner: try the themes on real files
 
 ## Notes
