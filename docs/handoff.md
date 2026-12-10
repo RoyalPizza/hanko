@@ -89,10 +89,10 @@ Last updated: 2026-12-10.
   it; stamp Properties with an optional per-stamp Author (owner's decision; CLAUDE.md rule
   updated). Owner's open check: at work, make Settings > Author match what Bluebeam writes
   there (the sample shows a numeric login id).
-- Branch `next` (owner: "a branch for the next version", 2026-12-09): stamp import/export,
+- Branch `next` (merged into main and deleted 2026-12-10; name branches for their work, not "next"): stamp import/export,
   quieter Save as stamp, cream cards behind stamp previews (owner's pick), drop line for
   reordering, panning past page edges, the toolbar shaking fix (all released as 1.2.0). Since
-  then on `next`: undo / redo, stress-tested with `--test-undo-stress` (real mouse drags and
+  then: undo / redo, stress-tested with `--test-undo-stress` (real mouse drags and
   Ctrl+Z/Y, each frame checked against a model of the history). Keyboard nudging of markups
   doesn't exist; if added, the owner hasn't decided how it counts for undo. Release only when
   the owner says.
