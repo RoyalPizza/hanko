@@ -4,6 +4,7 @@
 #include "gui/theme.hpp"
 #include "version.hpp"
 #include "gui/tools.hpp"
+#include "gui/undo_stress.hpp"
 #include "log.hpp"
 #include "render/bitmap.hpp"
 #include "utf8.hpp"
@@ -183,6 +184,9 @@ struct Gui
     // the file until then, so memory and handles can be watched from outside.
     ULONGLONG soak_end = 0;
     int soak_frame = 0;
+    UndoStress undo_stress; // --test-undo-stress gestures out.pdf
+    int undo_stress_gestures = 0;
+    std::string undo_stress_out;
 
     // The title row (the menu bar, drawn where the title bar was), in client pixels as of the
     // last frame, for WM_NCHITTEST: the icon, the end of the menus, the window buttons.
@@ -333,7 +337,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         // Nothing has happened for a few frames and nothing is waiting to render: sleep until
         // the next message instead of redrawing the same picture.
         if (gui.idle_frames >= IDLE_FRAMES_BEFORE_WAIT && gui.screenshot_path.empty() &&
-            gui.soak_end == 0)
+            gui.soak_end == 0 && !gui.undo_stress.running)
         {
             WaitMessage();
             gui.idle_frames = 0;
@@ -392,6 +396,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 
         soak_step();
         run_frame();
+        DocumentTab* stress_tab = active_tab();
+        if (gui.undo_stress.running && stress_tab != nullptr &&
+            !undo_stress_check(gui.undo_stress, *stress_tab))
+        {
+            // Quits without asking; the result was saved to the given file.
+            gui.quit_confirmed = true;
+            PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+        }
         gui.idle_frames = any_busy() || gui.tools.drag_scrolling ? 0 : gui.idle_frames + 1;
     }
 
@@ -767,6 +779,11 @@ static void run_frame()
     if (gui.test_escape && gui.frames_drawn == TEST_PRESS_FRAME + 1)
     {
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    }
+    DocumentTab* stress_tab = active_tab();
+    if (gui.undo_stress.running && stress_tab != nullptr)
+    {
+        undo_stress_input(gui.undo_stress, *stress_tab, gui.tools);
     }
     if (gui.test_mouse)
     {
@@ -2017,7 +2034,7 @@ static bool ask_save_file(const wchar_t* filter, const wchar_t* extension, std::
 // [--test-typing x y text] [--test-stamp-dialog name]
 // [--test-escape] [--test-frames n] [--test-add-page n] [--test-drag x0 y0 x1 y1]
 // [--test-drag-drop x0 y0 x1 y1] [--test-scroll x y] [--test-mouse x y]
-// [--test-undo n] [--test-redo n]
+// [--test-undo n] [--test-redo n] [--test-undo-stress gestures out.pdf]
 // [--test-stamp-properties n] [--test-export] [--test-import file]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
@@ -2235,6 +2252,14 @@ static void read_command_line()
             utf8_from_wide(arguments[i + 1], number);
             (argument == "--test-undo" ? undo_steps : redo_steps) = atoi(number.c_str());
             i++;
+            continue;
+        }
+        if (argument == "--test-undo-stress" && values_follow(arguments, count, i, 2))
+        {
+            std::string number;
+            utf8_from_wide(arguments[++i], number);
+            gui.undo_stress_gestures = atoi(number.c_str());
+            utf8_from_wide(arguments[++i], gui.undo_stress_out);
             continue;
         }
         if (argument == "--test-escape")
@@ -2508,6 +2533,10 @@ static void read_command_line()
         gui.tools.stamps.push_back(stamp);
         gui.tools.naming_stamp = false;
         gui.tools.previews_scale = 0.0;
+    }
+    if (gui.undo_stress_gestures > 0)
+    {
+        undo_stress_start(gui.undo_stress, gui.undo_stress_gestures, gui.undo_stress_out);
     }
     // Undo and redo, as Ctrl+Z and Ctrl+Y would (before Save As below).
     for (int k = 0; k < undo_steps; k++)

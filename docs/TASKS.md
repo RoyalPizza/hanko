@@ -286,6 +286,13 @@ end to end) and a soak mode.
       drag, a whole resize, a delete, a blank page. Cleared on open and save (a save is in the
       file). A text field being typed in keeps Ctrl+Z for its text. `--test-undo n`,
       `--test-redo n`; checked through saved files (counts, pages, positions).
+- [x] Undo stress test, `--test-undo-stress gestures out.pdf` (src/gui/undo_stress.cpp):
+      random placements, pages, deletes, real mouse drags, clicks, handle drags and clicks,
+      Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z bursts, undo in the middle of a drag, zooms; after every
+      frame the tab is compared with a model of the history (states and both lengths). Found
+      and fixed: a click on a resize handle, or a resize that changed nothing (held at the
+      smallest size), added an empty step and dropped the redo history. A resize is now
+      recorded from its first frame that changes a markup.
 - [ ] Owner: try the themes on real files
 
 ## Notes

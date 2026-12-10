@@ -92,6 +92,9 @@ static Handle handle_under_mouse(const DocumentTab& tab);
 static bool handle_point(const DocumentTab& tab, Handle handle, double& x, double& y);
 static void begin_resize(DocumentTab& tab, Handle handle);
 static void apply_resize(DocumentTab& tab, Tools& tools, double x, double y);
+static void scale_selection(DocumentTab& tab, Tools& tools, double x, double y);
+static bool same_shapes(const std::vector<EditorMarkup>& a, const std::vector<EditorMarkup>& b);
+static void push_undo(DocumentTab& tab, const UndoState& state);
 static void set_new_markup_shape(EditorMarkup& entry, const Markup& shape);
 static void mouse_on_page(const DocumentTab& tab, size_t page, double& x, double& y);
 static ImGuiMouseCursor handle_cursor(Handle handle);
@@ -264,6 +267,11 @@ void editor_record_change(DocumentTab& tab)
     }
     UndoState state;
     capture_state(tab, state);
+    push_undo(tab, state);
+}
+
+static void push_undo(DocumentTab& tab, const UndoState& state)
+{
     tab.undo.push_back(state);
     if (tab.undo.size() > MAX_UNDO_STEPS)
     {
@@ -973,7 +981,7 @@ static void begin_resize(DocumentTab& tab, Handle handle)
         return;
     }
     tab.resize_handle = handle;
-    editor_record_change(tab); // the whole resize is one step
+    tab.resize_recorded = false; // recorded once it changes something: a click alone doesn't
     for (size_t i = 0; i < tab.markups.size(); i++)
     {
         const EditorMarkup& markup = tab.markups[i];
@@ -996,6 +1004,27 @@ static void begin_resize(DocumentTab& tab, Handle handle)
 
 // Scales the selection from its start as if the handle were at the display point (x, y).
 static void apply_resize(DocumentTab& tab, Tools& tools, double x, double y)
+{
+    if (tab.resize_recorded)
+    {
+        scale_selection(tab, tools, x, y);
+        return;
+    }
+    // The whole resize is one step, from the first frame that changes something: a handle
+    // pushed against the smallest size, or only clicked, adds none.
+    UndoState before;
+    capture_state(tab, before);
+    scale_selection(tab, tools, x, y);
+    if (same_shapes(before.markups, tab.markups))
+    {
+        tab.dirty = before.dirty;
+        return;
+    }
+    push_undo(tab, before);
+    tab.resize_recorded = true;
+}
+
+static void scale_selection(DocumentTab& tab, Tools& tools, double x, double y)
 {
     const double* box = tab.resize_box;
     double width = box[2] - box[0];
@@ -2131,6 +2160,65 @@ static bool usable_point(double x, double y)
            std::fabs(y) <= MAX_PLACE_COORDINATE;
 }
 
+std::string editor_state_text(const DocumentTab& tab)
+{
+    std::string text;
+    char line[1024];
+    for (const EditorMarkup& m : tab.markups)
+    {
+        snprintf(line, sizeof(line),
+                 "%d %d %d %d %zu %zu %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g "
+                 "%.17g %.17g %.17g %.17g %.17g %zu %zu %s\n",
+                 m.is_new, m.number, m.deleted, m.reshaped, m.page_index, m.markup.page_index, m.x,
+                 m.y, m.width, m.height, m.move_x, m.move_y, m.scale_x, m.scale_y, m.markup.x,
+                 m.markup.y, m.markup.width, m.markup.height, m.markup.font_size,
+                 m.markup.strokes.size(), m.markup.snapshot.size(), m.contents.c_str());
+        text += line;
+    }
+    const std::vector<PdfPage>& pages = tab.viewer.document.pages;
+    snprintf(line, sizeof(line), "pages %zu dirty %d added", pages.size(), tab.dirty);
+    text += line;
+    for (size_t i = 0; i < pages.size(); i++)
+    {
+        if (pages[i].inserted)
+        {
+            snprintf(line, sizeof(line), " %zu", i);
+            text += line;
+        }
+    }
+    return text;
+}
+
+bool editor_test_spot(const DocumentTab& tab, int spot, float& x, float& y)
+{
+    if (spot >= 0)
+    {
+        std::vector<HandleSpot> spots;
+        selection_handles(tab, spots);
+        if ((size_t)spot >= spots.size())
+        {
+            return false;
+        }
+        x = spots[(size_t)spot].position.x;
+        y = spots[(size_t)spot].position.y;
+        return true;
+    }
+    for (const EditorMarkup& markup : tab.markups)
+    {
+        if (markup.selected && !markup.deleted &&
+            viewer_page_visible(tab.viewer, markup.page_index))
+        {
+            ImVec2 min;
+            ImVec2 max;
+            markup_screen_rect(tab, markup, min, max);
+            x = (min.x + max.x) / 2.0f;
+            y = (min.y + max.y) / 2.0f;
+            return true;
+        }
+    }
+    return false;
+}
+
 // The tab's markups and added pages as they are now. Textures aren't copied: each belongs to
 // one markup, and a restored markup draws itself again.
 static void capture_state(const DocumentTab& tab, UndoState& state)
@@ -2152,6 +2240,47 @@ static void capture_state(const DocumentTab& tab, UndoState& state)
         }
     }
     state.dirty = tab.dirty;
+}
+
+// Whether two lists of the same markups have every markup where and as big as the other's.
+static bool same_shapes(const std::vector<EditorMarkup>& a, const std::vector<EditorMarkup>& b)
+{
+    if (a.size() != b.size())
+    {
+        return false;
+    }
+    for (size_t i = 0; i < a.size(); i++)
+    {
+        const EditorMarkup& p = a[i];
+        const EditorMarkup& q = b[i];
+        if (p.x != q.x || p.y != q.y || p.width != q.width || p.height != q.height ||
+            p.move_x != q.move_x || p.move_y != q.move_y || p.scale_x != q.scale_x ||
+            p.scale_y != q.scale_y || p.reshaped != q.reshaped || p.markup.x != q.markup.x ||
+            p.markup.y != q.markup.y || p.markup.width != q.markup.width ||
+            p.markup.height != q.markup.height || p.markup.font_size != q.markup.font_size ||
+            p.markup.line_width != q.markup.line_width ||
+            p.markup.strokes.size() != q.markup.strokes.size())
+        {
+            return false;
+        }
+        for (size_t s = 0; s < p.markup.strokes.size(); s++)
+        {
+            const std::vector<Point>& ps = p.markup.strokes[s];
+            const std::vector<Point>& qs = q.markup.strokes[s];
+            if (ps.size() != qs.size())
+            {
+                return false;
+            }
+            for (size_t k = 0; k < ps.size(); k++)
+            {
+                if (ps[k].x != qs[k].x || ps[k].y != qs[k].y)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 // Puts the tab back as it was in state. Anything half done (a drag, a resize, a stroke, typing)

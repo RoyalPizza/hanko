@@ -111,6 +111,7 @@ struct DocumentTab
     // Resizing the selection by one of its handles. The box is in display points on
     // resize_page, as it was when the drag started.
     Handle resize_handle = Handle::NONE;
+    bool resize_recorded = false; // this resize is already a step in the undo history
     size_t resize_page = 0;
     double resize_box[4] = {};    // x0 y0 x1 y1
     double resize_offset_x = 0.0; // from the mouse to the handle's point, display points
@@ -188,6 +189,14 @@ bool editor_save_selection_as_stamp(DocumentTab& tab, Tools& tools);
 
 // Deletes the selected markups that may be edited.
 void editor_delete_selected(DocumentTab& tab);
+
+// For tests: the tab's unsaved changes as text (markups, added pages, the unsaved mark), the
+// same for two moments exactly when undo would make them the same. The selection isn't in it.
+std::string editor_state_text(const DocumentTab& tab);
+
+// For tests: a point on screen (client pixels) to press on. spot -1 is the middle of the first
+// selected markup; 0 and up are the selection's handles. Returns false if there is none.
+bool editor_test_spot(const DocumentTab& tab, int spot, float& x, float& y);
 
 // Keeps the tab's state before a change in the undo history (dropping the redo history), so
 // undo can go back to it. Call before changing the markups or pages.

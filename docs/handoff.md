@@ -3,7 +3,7 @@
 State at the end of the last session, so a new session can pick up without the old conversation.
 Update it after every finished task and before stopping.
 
-Last updated: 2026-12-09.
+Last updated: 2026-12-10.
 
 ## Where we are
 
@@ -91,8 +91,11 @@ Last updated: 2026-12-09.
   there (the sample shows a numeric login id).
 - Branch `next` (owner: "a branch for the next version", 2026-12-09): stamp import/export,
   quieter Save as stamp, cream cards behind stamp previews (owner's pick), drop line for
-  reordering, panning past page edges, the toolbar shaking fix. Release only when the owner
-  says.
+  reordering, panning past page edges, the toolbar shaking fix (all released as 1.2.0). Since
+  then on `next`: undo / redo, stress-tested with `--test-undo-stress` (real mouse drags and
+  Ctrl+Z/Y, each frame checked against a model of the history). Keyboard nudging of markups
+  doesn't exist; if added, the owner hasn't decided how it counts for undo. Release only when
+  the owner says.
 - Next: nothing planned. Ideas: a pure Win32 branch "just for the heck of it" (owner).
 - Open owner checks: Foxit check of `annotate` (M1), `render` (M2), a resized copy (M7); try
   the viewer and its cursors; later review whether text should resize by font size (M7).
@@ -156,6 +159,9 @@ Git repo on `main`, remote `origin` (GitHub). Clone with `--recursive` (ImGui su
 - `bin\hanko-cli.exe test`: 202 checks, must all pass.
 - `bin\hanko.exe <file> [--zoom percent] [--page n] --screenshot out.bmp`: viewer check. Logs:
   %APPDATA%\Hanko\hanko-test.log for test runs, hanko.log (and hanko.previous.log) otherwise.
+- `bin\hanko.exe <file> [--allow-editing] --test-undo-stress <gestures> <out.pdf>`: random
+  edits, drags, resizes, clicks, undo/redo bursts; the log ends "undo stress: N failed" (must be
+  0). The gesture count also seeds the run. Quits by itself and saves out.pdf.
 - `bin\hanko-cli.exe render <file> <page> <out.bmp> [dpi]`; view BMPs by converting to PNG.
 - `bin\hanko-cli.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.
 - `bin\hanko-cli.exe annotate <in> <out> [page]`: never on an original; refuses `out == in`.
