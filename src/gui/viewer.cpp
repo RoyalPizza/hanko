@@ -74,6 +74,15 @@ void viewer_page_inserted(Viewer& viewer, size_t index)
     viewer.pages.insert(viewer.pages.begin() + (ptrdiff_t)index, PageTexture{});
 }
 
+void viewer_pages_changed(Viewer& viewer)
+{
+    for (PageTexture& page : viewer.pages)
+    {
+        texture_destroy(page.texture);
+    }
+    viewer.pages.assign(viewer.document.pages.size(), PageTexture{});
+}
+
 void viewer_close(Viewer& viewer)
 {
     for (PageTexture& page : viewer.pages)

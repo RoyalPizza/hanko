@@ -52,6 +52,24 @@ struct EditorMarkup
     bool texture_failed = false;
 };
 
+// A blank page added in memory, as the undo history keeps it: where it is and the page.
+struct UndoPage
+{
+    size_t index = 0;
+    PdfPage page;
+};
+
+// The tab's unsaved changes at one moment, for undo and redo: the markups (without their
+// textures), the blank pages added, and whether anything was unsaved.
+struct UndoState
+{
+    std::vector<EditorMarkup> markups;
+    std::vector<UndoPage> pages;
+    bool dirty = false;
+};
+
+constexpr size_t MAX_UNDO_STEPS = 100;
+
 // The handles on the selection's box, and on a new line's two ends.
 enum class Handle
 {
@@ -86,6 +104,7 @@ struct DocumentTab
     bool allow_editing = false; // allow editing markups that were in the file
     bool dirty = false;         // unsaved changes
     bool drag_armed = false;    // left button went down on a selected editable markup
+    bool drag_recorded = false; // this drag's move is already a step in the undo history
     float drag_done_x = 0.0f;   // drag distance already applied, pixels
     float drag_done_y = 0.0f;
 
@@ -114,6 +133,12 @@ struct DocumentTab
 
     // The page right-clicked for the page menu.
     size_t menu_page = 0;
+
+    // Undo and redo: the states before each change (newest last) and the ones undone.
+    // Emptied when the file is opened or saved.
+    std::vector<UndoState> undo;
+    std::vector<UndoState> redo;
+    bool recording_paused = false; // inside one change made of several (a stamp's markups)
     std::vector<Point> drawing_points;
 };
 
@@ -163,6 +188,16 @@ bool editor_save_selection_as_stamp(DocumentTab& tab, Tools& tools);
 
 // Deletes the selected markups that may be edited.
 void editor_delete_selected(DocumentTab& tab);
+
+// Keeps the tab's state before a change in the undo history (dropping the redo history), so
+// undo can go back to it. Call before changing the markups or pages.
+void editor_record_change(DocumentTab& tab);
+
+// Undo goes back one change, redo forward again. Each does nothing if there is nothing to do.
+bool editor_can_undo(const DocumentTab& tab);
+bool editor_can_redo(const DocumentTab& tab);
+void editor_undo(DocumentTab& tab);
+void editor_redo(DocumentTab& tab);
 
 // Inserts a blank page after page index after, the same size and orientation, as an unsaved
 // change (written on save); markups on later pages move along. Shows the new page. Returns

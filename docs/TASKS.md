@@ -280,6 +280,12 @@ end to end) and a soak mode.
 - [x] Stamp previews sit on a cream paper card (owner's pick of 6 concepts, not white), in
       every theme, so any ink reads on dark panels. The card is part of the entry (clickable,
       no overlap). Concepts kept in docs/ui-concepts/stamp-previews.png, stamp-panel-tint.png.
+- [x] Undo / redo (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, Edit menu), per tab, up to 100 steps:
+      a snapshot of the unsaved state (markups without textures, added blank pages, dirty)
+      before each change. One step per action: a placed stamp (all its markups), a whole
+      drag, a whole resize, a delete, a blank page. Cleared on open and save (a save is in the
+      file). A text field being typed in keeps Ctrl+Z for its text. `--test-undo n`,
+      `--test-redo n`; checked through saved files (counts, pages, positions).
 - [ ] Owner: try the themes on real files
 
 ## Notes

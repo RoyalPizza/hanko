@@ -962,6 +962,15 @@ static void draw_menu()
 
     if (ImGui::BeginMenu("Edit", open))
     {
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, editor_can_undo(*tab)))
+        {
+            editor_undo(*tab);
+        }
+        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, editor_can_redo(*tab)))
+        {
+            editor_redo(*tab);
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Delete", "Del"))
         {
             editor_delete_selected(*tab);
@@ -1652,6 +1661,21 @@ static void handle_shortcuts()
         request_close_tab(gui.active);
         return;
     }
+    // Undo and redo; a text field being typed in keeps them for its own text.
+    if (!ImGui::GetIO().WantTextInput)
+    {
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z))
+        {
+            editor_undo(*tab);
+            return;
+        }
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) ||
+            ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z))
+        {
+            editor_redo(*tab);
+            return;
+        }
+    }
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Equal) ||
         ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_KeypadAdd))
     {
@@ -1993,6 +2017,7 @@ static bool ask_save_file(const wchar_t* filter, const wchar_t* extension, std::
 // [--test-typing x y text] [--test-stamp-dialog name]
 // [--test-escape] [--test-frames n] [--test-add-page n] [--test-drag x0 y0 x1 y1]
 // [--test-drag-drop x0 y0 x1 y1] [--test-scroll x y] [--test-mouse x y]
+// [--test-undo n] [--test-redo n]
 // [--test-stamp-properties n] [--test-export] [--test-import file]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
@@ -2007,6 +2032,8 @@ static void read_command_line()
 
     std::vector<std::string> files; // each opens in its own tab; the last is selected
     bool close_others = false;
+    int undo_steps = 0;                    // --test-undo n, after the placements
+    int redo_steps = 0;                    // --test-redo n, after those
     std::vector<int> insert_after;         // --test-add-page n (1-based), in order
     std::vector<std::string> typing;       // --test-typing x y text
     std::string stamp_dialog_name;         // --test-stamp-dialog name
@@ -2201,6 +2228,15 @@ static void read_command_line()
             i += 2;
             continue;
         }
+        if ((argument == "--test-undo" || argument == "--test-redo") &&
+            values_follow(arguments, count, i, 1))
+        {
+            std::string number;
+            utf8_from_wide(arguments[i + 1], number);
+            (argument == "--test-undo" ? undo_steps : redo_steps) = atoi(number.c_str());
+            i++;
+            continue;
+        }
         if (argument == "--test-escape")
         {
             gui.test_escape = true;
@@ -2382,6 +2418,10 @@ static void read_command_line()
     }
 
     // The same steps a mouse drag, the Delete key and Save As take.
+    if (move_x != 0.0 || move_y != 0.0)
+    {
+        editor_record_change(*tab);
+    }
     for (EditorMarkup& markup : tab->markups)
     {
         if (markup.selected && editor_markup_editable(*tab, markup) &&
@@ -2469,6 +2509,16 @@ static void read_command_line()
         gui.tools.naming_stamp = false;
         gui.tools.previews_scale = 0.0;
     }
+    // Undo and redo, as Ctrl+Z and Ctrl+Y would (before Save As below).
+    for (int k = 0; k < undo_steps; k++)
+    {
+        editor_undo(*tab);
+    }
+    for (int k = 0; k < redo_steps; k++)
+    {
+        editor_redo(*tab);
+    }
+
     if (!save_as.empty() && !editor_save(*tab, save_as))
     {
         log_error("test: can't save to %s", save_as.c_str());

@@ -78,6 +78,8 @@ static Markup new_markup(const Tools& tools, MarkupKind kind, const char* subjec
 static bool selection_as_markups(DocumentTab& tab, const PdfFont& font,
                                  std::vector<Markup>& markups);
 static void free_markup_textures(DocumentTab& tab);
+static void capture_state(const DocumentTab& tab, UndoState& state);
+static void restore_state(DocumentTab& tab, const UndoState& state);
 static void update_markup_texture(DocumentTab& tab, EditorMarkup& markup, Tools& tools,
                                   ID3D11Device* device, int& renders_left);
 static void markup_screen_rect(const DocumentTab& tab, const EditorMarkup& markup, ImVec2& min,
@@ -129,6 +131,8 @@ bool editor_open(DocumentTab& tab, const std::string& path)
     tab.drawing = false;
     tab.drawing_points.clear();
     load_markups(tab);
+    tab.undo.clear();
+    tab.redo.clear();
     const PdfDocument& document = tab.viewer.document;
     log_info("opened %s: %zu bytes, %zu pages, %zu markups, %s xref, %llu ms", path.c_str(),
              document.data.size(), document.pages.size(), tab.markups.size(),
@@ -146,6 +150,8 @@ void editor_close(DocumentTab& tab)
     }
     free_markup_textures(tab);
     tab.markups.clear();
+    tab.undo.clear();
+    tab.redo.clear();
     viewer_close(tab.viewer);
     tab.dirty = false;
     tab.drag_armed = false;
@@ -234,6 +240,10 @@ void editor_draw(DocumentTab& tab, Tools& tools, ID3D11Device* device)
 void editor_delete_selected(DocumentTab& tab)
 {
     stop_dragging(tab);
+    if (any_selected_editable(tab))
+    {
+        editor_record_change(tab);
+    }
     for (EditorMarkup& markup : tab.markups)
     {
         if (markup.selected && !markup.deleted && editor_markup_editable(tab, markup))
@@ -246,8 +256,66 @@ void editor_delete_selected(DocumentTab& tab)
     }
 }
 
+void editor_record_change(DocumentTab& tab)
+{
+    if (tab.recording_paused)
+    {
+        return;
+    }
+    UndoState state;
+    capture_state(tab, state);
+    tab.undo.push_back(state);
+    if (tab.undo.size() > MAX_UNDO_STEPS)
+    {
+        tab.undo.erase(tab.undo.begin());
+    }
+    tab.redo.clear();
+}
+
+bool editor_can_undo(const DocumentTab& tab)
+{
+    return !tab.undo.empty();
+}
+
+bool editor_can_redo(const DocumentTab& tab)
+{
+    return !tab.redo.empty();
+}
+
+void editor_undo(DocumentTab& tab)
+{
+    if (tab.undo.empty())
+    {
+        return;
+    }
+    UndoState now;
+    capture_state(tab, now);
+    tab.redo.push_back(now);
+    restore_state(tab, tab.undo.back());
+    tab.undo.pop_back();
+    log_info("undo in %s (%zu more)", tab.viewer.path.c_str(), tab.undo.size());
+}
+
+void editor_redo(DocumentTab& tab)
+{
+    if (tab.redo.empty())
+    {
+        return;
+    }
+    UndoState now;
+    capture_state(tab, now);
+    tab.undo.push_back(now);
+    restore_state(tab, tab.redo.back());
+    tab.redo.pop_back();
+    log_info("redo in %s (%zu more)", tab.viewer.path.c_str(), tab.redo.size());
+}
+
 bool editor_insert_blank_page(DocumentTab& tab, size_t after)
 {
+    if (after < tab.viewer.document.pages.size())
+    {
+        editor_record_change(tab);
+    }
     int index = pdf_pages_insert_blank(tab.viewer.document, after);
     if (index < 0)
     {
@@ -905,6 +973,7 @@ static void begin_resize(DocumentTab& tab, Handle handle)
         return;
     }
     tab.resize_handle = handle;
+    editor_record_change(tab); // the whole resize is one step
     for (size_t i = 0; i < tab.markups.size(); i++)
     {
         const EditorMarkup& markup = tab.markups[i];
@@ -1152,6 +1221,7 @@ static void handle_mouse(DocumentTab& tab, Tools& tools, int hovered)
                 markup.selected = true;
             }
             tab.drag_armed = markup.selected && any_selected_editable(tab);
+            tab.drag_recorded = false;
             tab.drag_done_x = 0.0f;
             tab.drag_done_y = 0.0f;
         }
@@ -1192,6 +1262,11 @@ static void handle_mouse(DocumentTab& tab, Tools& tools, int hovered)
             tab.drag_done_x = total.x;
             tab.drag_done_y = total.y;
             double scale = viewer_pixels_per_point(tab.viewer);
+            if (!tab.drag_recorded && (step_x != 0.0f || step_y != 0.0f))
+            {
+                editor_record_change(tab); // the whole drag is one step
+                tab.drag_recorded = true;
+            }
             for (EditorMarkup& markup : tab.markups)
             {
                 if (markup.selected && !markup.deleted && editor_markup_editable(tab, markup) &&
@@ -1456,6 +1531,7 @@ static std::string text_value(PdfDocument& document, const PdfObject& object, co
 // A markup placed with a tool: on the tab until saved, selected so it can be moved right away.
 static void add_new_markup(DocumentTab& tab, const Markup& markup)
 {
+    editor_record_change(tab);
     clear_selection(tab);
     EditorMarkup entry;
     entry.is_new = true;
@@ -1912,12 +1988,16 @@ void editor_place_stamp(DocumentTab& tab, Tools& tools, int stamp_index, size_t 
     std::vector<Markup> placed;
     stamp_place(tools.stamps[(size_t)stamp_index], tools.settings, time(nullptr), page, x, y,
                 tools.font, placed);
+    // The stamp's markups are one step in the undo history.
+    editor_record_change(tab);
+    tab.recording_paused = true;
     std::vector<size_t> added;
     for (const Markup& markup : placed)
     {
         add_new_markup(tab, markup);
         added.push_back(tab.markups.size() - 1);
     }
+    tab.recording_paused = false;
     log_info("placed stamp \"%s\" on page %zu", tools.stamps[(size_t)stamp_index].name.c_str(),
              page + 1);
     // The whole stamp stays selected, so it moves as one.
@@ -2049,4 +2129,65 @@ static bool usable_point(double x, double y)
 {
     return std::isfinite(x) && std::isfinite(y) && std::fabs(x) <= MAX_PLACE_COORDINATE &&
            std::fabs(y) <= MAX_PLACE_COORDINATE;
+}
+
+// The tab's markups and added pages as they are now. Textures aren't copied: each belongs to
+// one markup, and a restored markup draws itself again.
+static void capture_state(const DocumentTab& tab, UndoState& state)
+{
+    state.markups = tab.markups;
+    for (EditorMarkup& markup : state.markups)
+    {
+        markup.texture = Texture{};
+        markup.texture_dpi = 0.0;
+        markup.texture_failed = false;
+    }
+    state.pages.clear();
+    const std::vector<PdfPage>& pages = tab.viewer.document.pages;
+    for (size_t i = 0; i < pages.size(); i++)
+    {
+        if (pages[i].inserted)
+        {
+            state.pages.push_back({ .index = i, .page = pages[i] });
+        }
+    }
+    state.dirty = tab.dirty;
+}
+
+// Puts the tab back as it was in state. Anything half done (a drag, a resize, a stroke, typing)
+// is dropped first.
+static void restore_state(DocumentTab& tab, const UndoState& state)
+{
+    stop_dragging(tab);
+    tab.resize_handle = Handle::NONE;
+    tab.resize_start.clear();
+    tab.drawing = false;
+    tab.drawing_points.clear();
+    tab.typing = false;
+    tab.typing_text[0] = '\0';
+
+    free_markup_textures(tab);
+    tab.markups = state.markups;
+
+    // Blank pages: the file's own pages never change; the added ones go back where they were.
+    std::vector<PdfPage>& pages = tab.viewer.document.pages;
+    bool had_added = false;
+    for (size_t i = pages.size(); i > 0; i--)
+    {
+        if (pages[i - 1].inserted)
+        {
+            pages.erase(pages.begin() + (ptrdiff_t)(i - 1));
+            had_added = true;
+        }
+    }
+    for (const UndoPage& added : state.pages)
+    {
+        size_t index = added.index < pages.size() ? added.index : pages.size();
+        pages.insert(pages.begin() + (ptrdiff_t)index, added.page);
+    }
+    if (had_added || !state.pages.empty())
+    {
+        viewer_pages_changed(tab.viewer);
+    }
+    tab.dirty = state.dirty;
 }

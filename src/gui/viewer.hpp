@@ -99,6 +99,10 @@ bool viewer_open(Viewer& viewer, const std::string& path);
 // texture.
 void viewer_page_inserted(Viewer& viewer, size_t index);
 
+// The document's pages changed (pages added or taken away in memory): drops every page's
+// texture and makes room for the pages as they are now.
+void viewer_pages_changed(Viewer& viewer);
+
 // Closes the document and frees its textures.
 void viewer_close(Viewer& viewer);
 
