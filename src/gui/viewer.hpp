@@ -48,6 +48,10 @@ struct ViewerLayout
     std::vector<int> height;
     float content_width = 0.0f;
     float content_height = 0.0f;
+    // Room to pan past the pages' edges: above and below always, left and right once the
+    // pages are wider than the view.
+    float slack_x = 0.0f;
+    float slack_y = 0.0f;
 };
 
 struct Viewer

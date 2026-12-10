@@ -163,6 +163,7 @@ struct Gui
     float test_mouse_y = 0.0f;
     bool test_mouse_down = false;
     bool test_drag = false; // --test-drag: then move to (test_drag_x, test_drag_y), held
+    bool test_drop = false; // --test-drag-drop: and let go at the end
     float test_drag_x = 0.0f;
     float test_drag_y = 0.0f;
     bool test_escape = false;  // --test-escape: Escape is pressed on TEST_PRESS_FRAME
@@ -780,8 +781,11 @@ static void run_frame()
         io.AddMousePosEvent(gui.test_mouse_x + (gui.test_drag_x - gui.test_mouse_x) * t,
                             gui.test_mouse_y + (gui.test_drag_y - gui.test_mouse_y) * t);
         // Pressed once the pages are laid out, as a person's click would be.
-        io.AddMouseButtonEvent(ImGuiMouseButton_Left,
-                               gui.test_mouse_down && gui.frames_drawn >= TEST_PRESS_FRAME);
+        bool released =
+            gui.test_drop && gui.frames_drawn > TEST_PRESS_FRAME + TEST_DRAG_FRAMES + 2;
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, gui.test_mouse_down &&
+                                                          gui.frames_drawn >= TEST_PRESS_FRAME &&
+                                                          !released);
     }
     ImGui::NewFrame();
 
@@ -1983,6 +1987,7 @@ static bool ask_save_file(const wchar_t* filter, const wchar_t* extension, std::
 // [--test-tab-list] [--test-hand x y grab] [--test-date-ghost x y] [--test-colors]
 // [--test-typing x y text] [--test-stamp-dialog name]
 // [--test-escape] [--test-frames n] [--test-add-page n] [--test-drag x0 y0 x1 y1]
+// [--test-drag-drop x0 y0 x1 y1] [--test-scroll x y]
 // [--test-stamp-properties n] [--test-export] [--test-import file]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
@@ -1997,9 +2002,10 @@ static void read_command_line()
 
     std::vector<std::string> files; // each opens in its own tab; the last is selected
     bool close_others = false;
-    std::vector<int> insert_after;   // --test-add-page n (1-based), in order
-    std::vector<std::string> typing; // --test-typing x y text
-    std::string stamp_dialog_name;   // --test-stamp-dialog name
+    std::vector<int> insert_after;         // --test-add-page n (1-based), in order
+    std::vector<std::string> typing;       // --test-typing x y text
+    std::string stamp_dialog_name;         // --test-stamp-dialog name
+    float scroll_to[2] = { -1.0f, -1.0f }; // --test-scroll x y
     bool close_all = false;
     int zoom_percent = 0;
     int page_number = 0;
@@ -2146,8 +2152,10 @@ static void read_command_line()
             i++;
             continue;
         }
-        if (argument == "--test-drag" && values_follow(arguments, count, i, 4))
+        if ((argument == "--test-drag" || argument == "--test-drag-drop") &&
+            values_follow(arguments, count, i, 4))
         {
+            gui.test_drop = argument == "--test-drag-drop";
             float values[4] = {};
             for (int k = 0; k < 4; k++)
             {
@@ -2163,6 +2171,17 @@ static void read_command_line()
             gui.test_drag_x = values[2];
             gui.test_drag_y = values[3];
             i += 4;
+            continue;
+        }
+        if (argument == "--test-scroll" && values_follow(arguments, count, i, 2))
+        {
+            for (int k = 0; k < 2; k++)
+            {
+                std::string value;
+                utf8_from_wide(arguments[i + 1 + k], value);
+                scroll_to[k] = (float)atof(value.c_str());
+            }
+            i += 2;
             continue;
         }
         if (argument == "--test-escape")
@@ -2444,6 +2463,14 @@ static void read_command_line()
     if (!save_as.empty() && !editor_save(*tab, save_as))
     {
         log_error("test: can't save to %s", save_as.c_str());
+    }
+
+    // A scroll position in the page view (it is kept within the scrollable area).
+    if (scroll_to[0] >= 0.0f)
+    {
+        tab->viewer.scroll_request = true;
+        tab->viewer.requested_scroll_x = scroll_to[0];
+        tab->viewer.requested_scroll_y = scroll_to[1];
     }
 
     // "Save as stamp" asking for a name, with this one typed in (not saved).

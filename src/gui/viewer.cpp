@@ -13,6 +13,7 @@ constexpr double BASE_DPI = 96.0; // 100% zoom: one CSS-style pixel per 1/96 inc
 constexpr double POINTS_PER_INCH = 72.0;
 constexpr float PAGE_GAP = 16.0f;
 constexpr float PAGE_MARGIN = 24.0f;
+constexpr float PAN_SLACK = 150.0f; // pixels the pages can be panned past their edges, at 100%
 constexpr float SHADOW_OFFSET = 3.0f;
 constexpr int MAX_TEXTURE_SIDE = 4096;
 constexpr double MIN_ZOOM = 0.1;
@@ -266,7 +267,7 @@ bool viewer_begin(Viewer& viewer, ID3D11Device* device)
     // A new document starts at the top; a page or position request (maybe the same frame) wins.
     if (viewer.scroll_to_top)
     {
-        scroll = { 0.0f, 0.0f };
+        scroll = { layout.slack_x, layout.slack_y }; // the first page's top, not the slack
         set_scroll = true;
         viewer.scroll_to_top = false;
     }
@@ -419,17 +420,23 @@ static void compute_layout(Viewer& viewer, double zoom, float view_width, Viewer
         widest = width > widest ? width : widest;
     }
 
-    layout.content_width = (float)widest + 2.0f * PAGE_MARGIN;
+    float slack = PAN_SLACK * (float)viewer.dpi_scale;
+    float pages_width = (float)widest + 2.0f * PAGE_MARGIN;
+    // Only once the pages overflow (not by rounding at fit width).
+    layout.slack_x = pages_width > view_width + 1.0f ? slack : 0.0f;
+    layout.slack_y = slack;
+    layout.content_width = pages_width + 2.0f * layout.slack_x;
     float area_width = layout.content_width > view_width ? layout.content_width : view_width;
-    float y = PAGE_MARGIN;
+    float left = PAGE_MARGIN + layout.slack_x;
+    float y = PAGE_MARGIN + layout.slack_y;
     for (size_t i = 0; i < count; i++)
     {
         float x = (area_width - (float)layout.width[i]) / 2.0f;
-        layout.x.push_back(x > PAGE_MARGIN ? x : PAGE_MARGIN);
+        layout.x.push_back(x > left ? x : left);
         layout.y.push_back(y);
         y += (float)layout.height[i] + PAGE_GAP;
     }
-    layout.content_height = y - PAGE_GAP + PAGE_MARGIN;
+    layout.content_height = y - PAGE_GAP + PAGE_MARGIN + layout.slack_y;
 }
 
 // The next zoom step in or out from zoom (which may be between steps after a fit).

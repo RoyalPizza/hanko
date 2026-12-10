@@ -280,6 +280,11 @@ end to end) and a soak mode.
 - [ ] Stamp previews are hard to read on dark panels (owner). Concepts on branch next,
       `--preview-style n`: 1 light halo, 2 lighter ink, 3 cream card, 4 grey card (owner:
       not white). docs/ui-concepts/stamp-previews.png. Owner to pick one.
+- [x] Reordering stamps shows a line where the stamp will go (above or below the stamp under
+      the mouse); drop areas cover the gaps between stamps. `--test-drag-drop`
+- [x] Pages can be panned 150 px (at 100%) past their edges: above and below always, left
+      and right once the pages are wider than the view (not at fit width). Opening still
+      shows the first page's top. `--test-scroll x y`
 - [ ] Owner: try the themes on real files
 
 ## Notes

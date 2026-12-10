@@ -5,6 +5,7 @@
 #include "log.hpp"
 
 #include "imgui.h"
+#include "imgui_internal.h" // a custom drop area (ImRect)
 
 #include <cmath>
 #include <cstdint>
@@ -43,6 +44,7 @@ constexpr double MAX_TEXT_SIZE = 96.0;
 constexpr double MIN_LINE_WIDTH = 0.25;
 constexpr double MAX_LINE_WIDTH = 12.0;
 constexpr const char* STAMP_DRAG = "stamp";
+constexpr float DROP_LINE_WIDTH = 2.0f; // where a dragged stamp will go, at 100%
 // Preview concepts (Tools::preview_style).
 constexpr int PREVIEW_HALO = 1;
 constexpr int PREVIEW_LIGHTER = 2;
@@ -412,13 +414,37 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
             ImGui::TextUnformatted(tools.stamps[i].name.c_str());
             ImGui::EndDragDropSource();
         }
-        if (ImGui::BeginDragDropTarget())
+        // Dropping goes above or below this stamp, by which half the mouse is over; a line
+        // shows where while dragging. The drop area covers half the gap to each neighbour, so
+        // no spot in the list is dead.
+        ImVec2 entry_min = ImGui::GetItemRectMin();
+        ImVec2 entry_max = ImGui::GetItemRectMax();
+        float half_gap = ImGui::GetStyle().ItemSpacing.y;
+        ImRect drop_area(ImVec2(entry_min.x, entry_min.y - half_gap),
+                         ImVec2(entry_max.x, entry_max.y + half_gap));
+        if (ImGui::BeginDragDropTargetCustom(drop_area, ImGui::GetID("drop")))
         {
-            const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(STAMP_DRAG);
+            const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(
+                STAMP_DRAG, ImGuiDragDropFlags_AcceptBeforeDelivery |
+                                ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
             if (payload != nullptr && payload->DataSize == sizeof(int))
             {
-                memcpy(&move_from, payload->Data, sizeof(int));
-                move_to = (int)i;
+                ImVec2 min = entry_min;
+                ImVec2 max = entry_max;
+                bool below = ImGui::GetIO().MousePos.y > (min.y + max.y) / 2.0f;
+                float y = below ? max.y + half_gap : min.y - half_gap / 2.0f;
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x, y),
+                                                    ImVec2(ImGui::GetWindowPos().x +
+                                                               ImGui::GetWindowWidth() -
+                                                               ImGui::GetStyle().WindowPadding.x,
+                                                           y),
+                                                    ImGui::GetColorU32(ImGuiCol_DragDropTarget),
+                                                    DROP_LINE_WIDTH * (float)dpi_scale);
+                if (payload->IsDelivery())
+                {
+                    memcpy(&move_from, payload->Data, sizeof(int));
+                    move_to = (int)i + (below ? 1 : 0);
+                }
             }
             ImGui::EndDragDropTarget();
         }
@@ -445,13 +471,16 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
 
     scroll_while_dragging(tools);
 
-    // Changes after the loop, so the list isn't edited while it is drawn.
-    if (move_from >= 0 && move_to >= 0 && move_from != move_to &&
-        move_from < (int)tools.stamps.size())
+    // Changes after the loop, so the list isn't edited while it is drawn. move_to is the slot
+    // between stamps (0 = above the first); taking the stamp out first shifts the later ones.
+    int count = (int)tools.stamps.size();
+    int slot = move_to > move_from ? move_to - 1 : move_to;
+    if (move_from >= 0 && move_from < count && move_to >= 0 && move_to <= count &&
+        slot != move_from)
     {
         Stamp moved = tools.stamps[(size_t)move_from];
         tools.stamps.erase(tools.stamps.begin() + move_from);
-        tools.stamps.insert(tools.stamps.begin() + move_to, moved);
+        tools.stamps.insert(tools.stamps.begin() + slot, moved);
         tools.stamps_changed = true;
         tools_select(tools, Tool::SELECT);
     }
