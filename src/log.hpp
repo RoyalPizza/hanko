@@ -11,9 +11,11 @@
 // Sets the console to UTF-8 so non-ASCII text prints correctly. Call once at startup.
 void log_init();
 
-// Also writes every log message to the file at path (UTF-8), replacing it. For the GUI, which
-// has no console. Returns false if the file can't be created.
-bool log_open_file(const std::string& path);
+// Also writes every log message to the file at path (UTF-8), each line with the local date and
+// time. The file of the run before is kept as previous_path (if not empty); the new one starts
+// empty and stops growing at 10 MB. For the GUI, which has no console. Returns
+// false if the file can't be created.
+bool log_open_file(const std::string& path, const std::string& previous_path);
 
 // Closes the log file, if open.
 void log_close_file();

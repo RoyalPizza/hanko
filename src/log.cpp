@@ -9,12 +9,16 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 constexpr size_t MESSAGE_BUFFER_SIZE = 4096;
+constexpr size_t LOG_FILE_LIMIT = 10 * 1024 * 1024; // a run's log file stops here
+constexpr const char* LOG_FULL_NOTE = "warning: the log is full; nothing more is written\n";
 
 // The process has one log: these are genuinely single-instance.
 static std::string log_file_path;
+static size_t log_file_bytes = 0;
 static std::string last_error;
 
 static void log_write(FILE* stream, const char* prefix, const char* format, va_list arguments,
@@ -26,12 +30,18 @@ void log_init()
     SetConsoleOutputCP(CP_UTF8);
 }
 
-bool log_open_file(const std::string& path)
+bool log_open_file(const std::string& path, const std::string& previous_path)
 {
     std::vector<wchar_t> wide_path;
     if (!utf8_to_wide(path, wide_path))
     {
         return false;
+    }
+    std::vector<wchar_t> wide_previous;
+    if (!previous_path.empty() && utf8_to_wide(previous_path, wide_previous))
+    {
+        // No file yet (first run) is fine.
+        MoveFileExW(wide_path.data(), wide_previous.data(), MOVEFILE_REPLACE_EXISTING);
     }
 
     FILE* file = _wfopen(wide_path.data(), L"wb");
@@ -41,6 +51,7 @@ bool log_open_file(const std::string& path)
     }
     fclose(file);
     log_file_path = path;
+    log_file_bytes = 0;
     return true;
 }
 
@@ -142,9 +153,14 @@ static void log_write(FILE* stream, const char* prefix, const char* format, va_l
     }
 }
 
-// The file is opened for each message, so no FILE* outlives a call.
+// The file is opened for each message, so no FILE* outlives a call and a crash loses nothing
+// already logged. Each line starts with the local date and time.
 static void append_to_file(const char* prefix, const char* message)
 {
+    if (log_file_bytes >= LOG_FILE_LIMIT)
+    {
+        return;
+    }
     std::vector<wchar_t> wide_path;
     if (!utf8_to_wide(log_file_path, wide_path))
     {
@@ -156,8 +172,21 @@ static void append_to_file(const char* prefix, const char* message)
     {
         return;
     }
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    char stamp[32];
+    int stamp_len =
+        snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d:%02d.%03d ", now.wYear,
+                 now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+    fputs(stamp, file);
     fputs(prefix, file);
     fputs(message, file);
     fputc('\n', file);
+    log_file_bytes +=
+        (size_t)(stamp_len > 0 ? stamp_len : 0) + strlen(prefix) + strlen(message) + 1;
+    if (log_file_bytes >= LOG_FILE_LIMIT)
+    {
+        fputs(LOG_FULL_NOTE, file);
+    }
     fclose(file);
 }

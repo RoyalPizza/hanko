@@ -74,7 +74,11 @@ constexpr float STATUS_GAP = 24.0f;
 constexpr int IDLE_FRAMES_BEFORE_WAIT = 3; // frames after the last input before sleeping
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 10;
+// The log, in the AppData folder (writable without admin, wherever the exe is). The run before
+// is kept; runs with test options write their own file so they never replace the person's.
 constexpr const char* LOG_FILE_NAME = "hanko.log";
+constexpr const char* PREVIOUS_LOG_FILE_NAME = "hanko.previous.log";
+constexpr const char* TEST_LOG_FILE_NAME = "hanko-test.log";
 constexpr int SCREENSHOT_FRAMES = 5;    // frames drawn before a --screenshot is taken
 constexpr int TEST_DRAG_FRAMES = 10;    // --test-drag: frames to move from start to end
 constexpr int TEST_PRESS_FRAME = 2;     // --test-hand: the button goes down on this frame
@@ -132,6 +136,7 @@ struct Gui
     UINT resize_width = 0;
     UINT resize_height = 0;
     std::vector<std::string> pending_files;    // dropped, or sent by another launch
+    bool test_run = false;                     // started with test options (--...)
     bool primary = false;                      // other launches hand their files to this one
     int screenshot_frames = SCREENSHOT_FRAMES; // --test-frames: wait longer before it
     std::string error_message;
@@ -230,6 +235,8 @@ static void open_file_dialog();
 static bool save_file_dialog(std::string& path);
 static void read_command_line();
 static bool hand_to_running_hanko();
+static void log_start();
+static LONG WINAPI log_crash(EXCEPTION_POINTERS* exception);
 static BOOL CALLBACK find_primary_window(HWND hwnd, LPARAM found);
 static bool receive_files(const COPYDATASTRUCT* data);
 static bool values_follow(LPWSTR* arguments, int count, int i, int values);
@@ -244,7 +251,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     {
         return 0;
     }
-    log_open_file(file_executable_folder() + LOG_FILE_NAME);
+    std::string folder = file_app_data_folder();
+    log_open_file(folder + (gui.test_run ? TEST_LOG_FILE_NAME : LOG_FILE_NAME),
+                  gui.test_run ? "" : folder + PREVIOUS_LOG_FILE_NAME);
+    SetUnhandledExceptionFilter(log_crash);
+    log_start();
     // Our own taskbar identity, so a pinned Hanko still matches after the exe moves (without
     // one Windows goes by the exe's path). Before any window is made.
     if (FAILED(SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)))
@@ -300,6 +311,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
                     gui.tools.settings.theme.c_str());
     }
     gui.tools.theme_request = (int)theme;
+    log_info("monitor scale %d%%, theme %s, %zu stamps", (int)(dpi_scale * 100.0f + 0.5f),
+             theme_name(theme), gui.tools.stamps.size());
     read_command_line();
 
     // Main loop: messages, then one frame. Everything runs on this thread.
@@ -361,9 +374,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         if (gui.tools.theme_request >= 0 && gui.tools.theme_request < THEME_COUNT)
         {
             theme_apply((Theme)gui.tools.theme_request, gui.dpi_scale);
-            // The markups' own font (Arial for Helvetica, as stamp/markup.cpp draws it), for
-            // typing.
-            gui.tools.typing_font = add_font_file(TYPING_FONT_FILE, 0, false, false);
             use_theme_font();
             gui.tools.theme_request = -1;
         }
@@ -384,6 +394,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     destroy_device();
     DestroyWindow(gui.hwnd);
     UnregisterClassW(WINDOW_CLASS, instance);
+    log_info("exiting");
     log_close_file();
     return 0;
 }
@@ -646,6 +657,8 @@ static void setup_imgui(float dpi_scale)
         gui.fonts[(int)ThemeFont::SEGOE] = io.Fonts->AddFontDefault();
         merge_icon_font();
     }
+    // The markups' own font (Arial for Helvetica, as stamp/markup.cpp draws it), for typing.
+    gui.tools.typing_font = add_font_file(TYPING_FONT_FILE, 0, false, false);
     use_theme_font();
 
     ImGui_ImplWin32_Init(gui.hwnd);
@@ -2370,6 +2383,8 @@ static bool hand_to_running_hanko()
     }
     LocalFree(arguments);
 
+    gui.test_run = options;
+
     // Kept for the life of the process; Windows closes it at exit.
     CreateMutexW(nullptr, FALSE, INSTANCE_MUTEX);
     if (GetLastError() != ERROR_ALREADY_EXISTS)
@@ -2407,6 +2422,29 @@ static bool hand_to_running_hanko()
     DWORD_PTR result = 0;
     return SendMessageTimeoutW(primary, WM_COPYDATA, 0, (LPARAM)&data, SMTO_ABORTIFHUNG,
                                FORWARD_TIMEOUT_MS, &result) != 0;
+}
+
+// The first lines of the log: what runs, where, and with what, for reading problem reports.
+static void log_start()
+{
+    std::string command_line;
+    utf8_from_wide(GetCommandLineW(), command_line);
+    log_info(APP_NAME_TEXT " " VERSION_TEXT " starting%s", gui.test_run ? " (test run)" : "");
+    log_info("command line: %s", command_line.c_str());
+    log_info("settings and stamps in %s", file_app_data_folder().c_str());
+}
+
+// An unhandled crash: one last line in the log (the code and where), then Windows' own
+// handling (the program ends).
+static LONG WINAPI log_crash(EXCEPTION_POINTERS* exception)
+{
+    const EXCEPTION_RECORD* record = exception != nullptr ? exception->ExceptionRecord : nullptr;
+    HMODULE module = GetModuleHandleW(nullptr);
+    uintptr_t address = record != nullptr ? (uintptr_t)record->ExceptionAddress : 0;
+    log_error("crash: exception 0x%08lX at exe+0x%llX",
+              record != nullptr ? record->ExceptionCode : 0,
+              (unsigned long long)(address - (uintptr_t)module));
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 // EnumWindows: the window with our class and the primary mark, into *(HWND*)found.

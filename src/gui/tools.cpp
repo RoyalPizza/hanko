@@ -270,7 +270,10 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
 {
     if (tools.stamps_changed)
     {
-        stamps_save(stamps_path(), tools.stamps);
+        if (stamps_save(stamps_path(), tools.stamps))
+        {
+            log_info("saved %zu stamps to %s", tools.stamps.size(), stamps_path().c_str());
+        }
         tools.stamps_changed = false;
         tools.previews_scale = 0.0; // rebuild
     }
@@ -586,6 +589,9 @@ void tools_draw_dialogs(Tools& tools)
             tools.settings.date_format = tools.date_format;
             tools.settings.theme = theme_key((Theme)tools.settings_theme);
             settings_save(settings_path(), tools.settings);
+            log_info("settings saved: author \"%s\", date format %s, theme %s",
+                     tools.settings.author.c_str(), tools.settings.date_format.c_str(),
+                     tools.settings.theme.c_str());
             tools.previews_scale = 0.0; // dates in previews
             ImGui::CloseCurrentPopup();
         }

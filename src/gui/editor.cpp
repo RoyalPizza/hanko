@@ -10,6 +10,8 @@
 
 #include "imgui.h"
 
+#include <windows.h>
+
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
@@ -111,8 +113,10 @@ bool editor_open(DocumentTab& tab, const std::string& path)
 {
     Viewer viewer;
     viewer.dpi_scale = tab.viewer.dpi_scale;
+    ULONGLONG started = GetTickCount64();
     if (!viewer_open(viewer, path))
     {
+        log_error("can't open %s", path.c_str());
         return false;
     }
 
@@ -127,11 +131,21 @@ bool editor_open(DocumentTab& tab, const std::string& path)
     tab.drawing = false;
     tab.drawing_points.clear();
     load_markups(tab);
+    const PdfDocument& document = tab.viewer.document;
+    log_info("opened %s: %zu bytes, %zu pages, %zu markups, %s xref, %llu ms", path.c_str(),
+             document.data.size(), document.pages.size(), tab.markups.size(),
+             document.last_xref_is_stream ? "stream" : "table",
+             (unsigned long long)(GetTickCount64() - started));
     return true;
 }
 
 void editor_close(DocumentTab& tab)
 {
+    if (tab.viewer.open)
+    {
+        log_info("closed %s%s", tab.viewer.path.c_str(),
+                 tab.dirty ? " (unsaved changes dropped)" : "");
+    }
     free_markup_textures(tab);
     tab.markups.clear();
     viewer_close(tab.viewer);
@@ -267,6 +281,7 @@ bool editor_insert_blank_page(DocumentTab& tab, size_t after)
     }
     tab.dirty = true;
     tab.viewer.page_request = index;
+    log_info("added a blank page after page %zu of %s", after + 1, tab.viewer.path.c_str());
     return true;
 }
 
@@ -327,8 +342,21 @@ bool editor_save(DocumentTab& tab, const std::string& path)
         changes.push_back(change);
     }
 
+    size_t deleted = 0;
+    for (const MarkupChange& change : changes)
+    {
+        deleted += change.deleted ? 1 : 0;
+    }
+    size_t new_pages = 0;
+    for (const PdfPage& page : tab.viewer.document.pages)
+    {
+        new_pages += page.inserted ? 1 : 0;
+    }
+    log_info("saving %s: %zu new markups, %zu changed, %zu deleted, %zu blank pages", path.c_str(),
+             added.size(), changes.size() - deleted, deleted, new_pages);
+
     std::vector<uint8_t> out;
-    if (changes.empty() && added.empty() && !pdf_pages_any_inserted(tab.viewer.document))
+    if (changes.empty() && added.empty() && new_pages == 0)
     {
         // Nothing changed: Save does nothing; Save As copies the file as it is.
         if (file_same(path, tab.viewer.path))
@@ -346,6 +374,9 @@ bool editor_save(DocumentTab& tab, const std::string& path)
     {
         return false;
     }
+    log_info("saved %s: %zu bytes (%zu appended)", path.c_str(), out.size(),
+             out.size() - tab.viewer.document.data.size());
+    tab.dirty = false; // saved: reopening below drops nothing
 
     // Reopen from disk so the view shows exactly what was saved; keep the zoom and position.
     double zoom = tab.viewer.zoom;
@@ -1889,6 +1920,8 @@ void editor_place_stamp(DocumentTab& tab, Tools& tools, int stamp_index, size_t 
         add_new_markup(tab, markup);
         added.push_back(tab.markups.size() - 1);
     }
+    log_info("placed stamp \"%s\" on page %zu", tools.stamps[(size_t)stamp_index].name.c_str(),
+             page + 1);
     // The whole stamp stays selected, so it moves as one.
     for (size_t index : added)
     {

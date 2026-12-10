@@ -254,6 +254,13 @@ end to end) and a soak mode.
       implicit constructor for both, so the JPEG decoder ran inflate's and overflowed its stack
       variable (found by the ASan build; debug builds could corrupt the stack). Renamed to
       JpegBitReader / InflateBitReader; no other struct or enum name repeats across src/.
+- [x] The viewer's log is in %APPDATA%\Hanko (the exe's folder may need admin, e.g. Program
+      Files): hanko.log, the run before kept as hanko.previous.log, test runs in
+      hanko-test.log; timestamped lines, 10 MB cap. Logged: start (version, command line,
+      folders, monitor scale, theme, stamps), files opened (size, pages, markups, xref, time),
+      saves (what changed, bytes appended), blank pages, stamps placed, tabs closed,
+      settings and stamps saved, exit, and a crash line (exception code, offset in the exe).
+      Fixed on the way: the typing font was loaded again on every theme change.
 - [ ] Owner: try the themes on real files
 
 ## Notes
@@ -362,7 +369,7 @@ Things learned while doing the tasks above.
 - M6: `small` is a Windows macro (rpcndr.h), like `far`; don't use it as a name.
 - Move: the GitHub repo had a README commit; the old history was merged in with
   --allow-unrelated-histories, so every commit is kept. The viewer is `hanko.exe` and the command
-  line `hanko-cli.exe` (like the invoice app's pair); the viewer logs to `bin\hanko.log`.
+  line `hanko-cli.exe` (like the invoice app's pair); the viewer logged to `bin\hanko.log` (now %APPDATA%\Hanko, see Themes).
 
 - M7: Resizing an existing markup is a display-space transform (scale about its box corner,
   then move) turned into a page-space matrix and applied to /Rect and the geometry keys, so it

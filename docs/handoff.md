@@ -17,7 +17,7 @@ Last updated: 2026-12-09.
   follows the mouse; Save as stamp from the context menu; Tools > Settings (author, date format).
   Settings and stamps in %APPDATA%\Hanko\hanko.ini / stamps.ini.
 - M6 (Windows integration): red seal icon with a rubber stamp (assets/hanko.ico) on both exes,
-  the window and the taskbar; version info (src/version.hpp, now 0.13.0); manifest (asInvoker, Win10/11, PerMonitorV2,
+  the window and the taskbar; version info (src/version.hpp, now 0.13.1); manifest (asInvoker, Win10/11, PerMonitorV2,
   long paths, common controls); the icon font is embedded in the viewer; Help > About.
 - M7 (resize and cursors): handles on the selection (corners uniform, edges stretch, no edge
   handles with text; a new line alone gets end handles); new text scales its font size, ink and
@@ -44,7 +44,8 @@ Last updated: 2026-12-09.
   `gh release create vX.Y.Z bin\hanko.exe bin\hanko-cli.exe`. v0.8.0 = M8, v0.9.0 = M9,
   v0.10.0 = stress round, v0.11.0 = signature pad, themes, UI polish,
   v0.12.0 = typing as it looks, date preview, basic colours, replace stamps, save-stamp,
-  v0.13.0 = single instance, Add Blank Page, stamp-drag auto-scroll, BitReader ODR fix.
+  v0.13.0 = single instance, Add Blank Page, stamp-drag auto-scroll, BitReader ODR fix,
+  v0.13.1 = log in %APPDATA%\Hanko with more logging.
 - Signature pad (2026-12-09, in v0.11.0): "New signature..." in the stamps panel and
   Tools menu opens a pad; the drawing is saved as an ink stamp. Owner to try it.
 - Themes and UI polish (branch `ui-clean`, merged into main, v0.11.0, 2026-12-09):
@@ -140,7 +141,8 @@ Git repo on `main`, remote `origin` (GitHub). Clone with `--recursive` (ImGui su
 
 - `.\build.bat` (debug) or `.\build.bat release`, by full path from PowerShell.
 - `bin\hanko-cli.exe test`: 202 checks, must all pass.
-- `bin\hanko.exe <file> [--zoom percent] [--page n] --screenshot out.bmp`: viewer check.
+- `bin\hanko.exe <file> [--zoom percent] [--page n] --screenshot out.bmp`: viewer check. Logs:
+  %APPDATA%\Hanko\hanko-test.log for test runs, hanko.log (and hanko.previous.log) otherwise.
 - `bin\hanko-cli.exe render <file> <page> <out.bmp> [dpi]`; view BMPs by converting to PNG.
 - `bin\hanko-cli.exe info|dump <file>`; `dump <file> <num> stream` writes decoded bytes to stdout.
 - `bin\hanko-cli.exe annotate <in> <out> [page]`: never on an original; refuses `out == in`.

@@ -57,8 +57,9 @@ CLAUDE.md
 - `build.bat` for a debug build, `build.bat release` for an optimized one. Builds both
   `bin\hanko-cli.exe` (CLI) and `bin\hanko.exe` (viewer).
 - The viewer is checked without a person: `hanko.exe <file> [--zoom percent] [--page n]
-  --screenshot out.bmp` opens the file, draws a few frames, saves the window and exits. It logs
-  to `bin\hanko.log`.
+  --screenshot out.bmp` opens the file, draws a few frames, saves the window and exits. Runs with
+  test options log to `%APPDATA%\Hanko\hanko-test.log`; normal runs to `hanko.log` there (the
+  run before kept as `hanko.previous.log`).
 - C++20, `/W4 /WX`, plus `/we4062` so a `switch` on an enum must handle every member.
 - After editing, run `clang-format -i` on the changed files in `src/`.
 - `bin\hanko-cli.exe test` runs the built-in tests. Run it after every change; it must pass.
