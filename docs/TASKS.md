@@ -302,6 +302,14 @@ end to end) and a soak mode.
       between). Test runs leave it alone unless `--test-recent`; `--test-open-recent n` picks
       the nth. CLI test `recent:` checks.
 - [ ] Owner: try the themes on real files
+- [ ] Owner: grab more work samples, especially ones where someone pasted a screenshot or image
+      (e.g. a signature table pasted in). Reported 2026-12-10: a snapshot over such an image
+      didn't take it. Likely cause: Snapshot copies only the page's own content, not markups
+      (annotations) on top of it, and Save as stamp only takes text, lines and ink. So an image
+      pasted as a markup can't be snapshotted or turned into a stamp, whole or in part. With a
+      sample: see how it is stored (a markup, or in the page), then decide whether Snapshot
+      should include the markups in its box, and whether Save as stamp should take any markup
+      by its appearance.
 
 ## Notes
 
