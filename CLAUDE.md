@@ -68,11 +68,13 @@ CLAUDE.md
 - **Never rewrite an input PDF.** Saving is an incremental update appended to the original bytes.
   Existing objects, markups, and signatures are never changed in place.
 - **Timestamps are always the real system time** at the moment a stamp is placed. Never add a
-  way to set, backdate, or edit a stamp's date or author.
+  way to set, backdate, or edit a stamp's date, or the author of a placed markup. The author
+  comes from Settings, or from the stamp's own Author (stamp Properties; owner's decision
+  2026-12-09, for several people signing on one computer), set before placing.
 - Stamps stay annotations. No flattening.
 - Never drop keys we don't understand. When changing an existing annotation, copy its whole
   dictionary and change only the keys we mean to.
-- Cite the spec and section (e.g. "ISO 32000-1 §7.5.8", "RFC 1951 §3.2.5") in comments where a
+- Cite the spec and section (e.g. "ISO 32000-1 Â§7.5.8", "RFC 1951 Â§3.2.5") in comments where a
   byte layout or algorithm comes from a spec.
 - Build only what the sample files need. Use the sample files to decide which filters, fonts, and
   image formats come next; don't implement unused parts of the spec.

@@ -38,6 +38,13 @@ enum class PdfLoadState : uint8_t
     FAILED,
 };
 
+// A /Pages node of the page tree, by object number.
+struct PdfNode
+{
+    int number = 0;
+    int generation = 0;
+};
+
 // A page with its inherited attributes resolved (§7.7.3.4).
 struct PdfPage
 {
@@ -47,9 +54,11 @@ struct PdfPage
     std::array<double, 4> crop_box = {};
     int rotate = 0; // 0, 90, 180 or 270
     PdfObject resources;
-    // The /Pages node whose /Kids holds the page (0 if the tree's root isn't an object).
-    int parent_number = 0;
-    int parent_generation = 0;
+    double user_unit = 1.0; // /UserUnit (§14.11.2.1): points per default unit, 1 if absent
+    // The /Pages nodes above the page as the tree was read: the root first, the node whose
+    // /Kids holds the page last. Followed when pages are added, rather than /Parent keys,
+    // which may be wrong. A root that isn't an object isn't in it.
+    std::vector<PdfNode> ancestors;
     // A blank page inserted in memory (pdf/pdf_pages.hpp), not in the file yet: number is 0
     // until pdf_pages_write gives it one.
     bool inserted = false;
@@ -63,7 +72,10 @@ struct PdfDocument
     PdfObject trailer;
     size_t last_xref_offset = 0;      // startxref of the newest xref section
     bool last_xref_is_stream = false; // newest xref section is an xref stream
-    bool repaired = false;            // xref was broken and rebuilt by scanning
+    // Part of the page tree was skipped while reading it (too deep, or a node seen twice): its
+    // counts can't be worked out, so pages aren't added to it (pdf_pages_write).
+    bool page_tree_partial = false;
+    bool repaired = false; // xref was broken and rebuilt by scanning
     bool encrypted = false;
     // Cache by object number. Maps, not vectors: only objects actually used take memory, and
     // their addresses stay stable as more are loaded.

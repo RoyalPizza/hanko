@@ -18,6 +18,9 @@
 struct Stamp
 {
     std::string name;
+    // Written as the author (/T) of every markup placed from it, e.g. the person whose
+    // signature it is when several people sign on one computer. Empty: the settings' author.
+    std::string author;
     // Positions relative to the stamp's top-left corner, in display points. Each markup's own
     // page, author and times are ignored; placing sets them.
     std::vector<Markup> markups;
@@ -47,8 +50,8 @@ bool stamps_save(const std::string& path, std::vector<Stamp>& stamps);
 int stamps_find(const std::vector<Stamp>& stamps, const std::string& name);
 
 // Puts the stamp in the list: in place of the first one with its name (same position, so the
-// same number key), or at the end. Returns its index. Markups already placed from the old one
-// are copies in their documents and don't change.
+// same number key, and its author unless the new one has one), or at the end. Returns its index.
+// Markups already placed from the old one are copies in their documents and don't change.
 size_t stamps_put(std::vector<Stamp>& stamps, const Stamp& stamp);
 
 // text with {date}, {time} and {author} filled in for the moment when.
@@ -68,6 +71,10 @@ void stamp_from_markups(const std::string& name, const std::vector<Markup>& mark
 // drawn on the signature pad. Returns false if there are no points.
 bool stamp_from_strokes(const std::string& name, const std::vector<std::vector<Point>>& strokes,
                         Color color, double line_width, Stamp& stamp);
+
+// The stamp's size as it would be placed now, in points (text measured with font).
+void stamp_size(const Stamp& stamp, const Settings& settings, const PdfFont& font, double& width,
+                double& height);
 
 // Draws the stamp as it would be placed now, for previews, into a transparent bitmap.
 void stamp_draw(const Stamp& stamp, const Settings& settings, PdfFont& font,

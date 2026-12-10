@@ -48,6 +48,8 @@ constexpr float DRAG_SCROLL_SPEED = 900.0f; // pixels a second at the very edge,
 constexpr const char* SETTINGS_TITLE = "Settings";
 constexpr const char* NAME_TITLE = "Save as stamp";
 constexpr const char* RENAME_TITLE = "Rename stamp";
+constexpr const char* STAMP_PROPERTIES_TITLE = "Stamp properties";
+constexpr double POINTS_PER_MM = 72.0 / 25.4;
 constexpr const char* DELETE_TITLE = "Delete stamp";
 constexpr const char* STAMPS_LABEL = "Stamps";
 constexpr const char* STAMPS_HELP =
@@ -91,6 +93,8 @@ static void draw_collapsed_panel(Tools& tools);
 static void set_panel_collapsed(Tools& tools, bool collapsed);
 static bool panel_button(const char* icon, const char* tooltip);
 static bool draw_replace_note(const Tools& tools, const char* name);
+static void draw_stamp_properties(Tools& tools);
+static std::string stamp_contents(const Stamp& stamp);
 static void draw_signature_dialog(Tools& tools);
 static void draw_signature_pad(Tools& tools);
 static void copy_text(char* buffer, size_t size, const std::string& text);
@@ -387,6 +391,10 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
         }
         if (ImGui::BeginPopupContextItem("stamp menu"))
         {
+            if (ImGui::MenuItem("Properties..."))
+            {
+                tools_stamp_properties(tools, (int)i);
+            }
             if (ImGui::MenuItem("Rename..."))
             {
                 tools.rename_index = (int)i;
@@ -414,6 +422,19 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
         tools.stamps_changed = true;
         tools_select(tools, Tool::SELECT);
     }
+}
+
+void tools_stamp_properties(Tools& tools, int index)
+{
+    if (index < 0 || index >= (int)tools.stamps.size())
+    {
+        return;
+    }
+    const Stamp& stamp = tools.stamps[(size_t)index];
+    tools.properties_index = index;
+    tools.open_stamp_properties = true;
+    copy_text(tools.properties_name, sizeof(tools.properties_name), stamp.name);
+    copy_text(tools.properties_author, sizeof(tools.properties_author), stamp.author);
 }
 
 bool tools_stamps_panel_collapsed(const Tools& tools)
@@ -492,6 +513,7 @@ void tools_draw_dialogs(Tools& tools)
     }
 
     draw_signature_dialog(tools);
+    draw_stamp_properties(tools);
 
     // Rename a stamp.
     if (tools.rename_index >= 0)
@@ -739,6 +761,120 @@ static bool draw_replace_note(const Tools& tools, const char* name)
     ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextLink),
                        "Replaces the stamp \"%s\". Things already stamped don't change.", name);
     return true;
+}
+
+// A stamp's name and its own author (empty: the one in Settings), and what it holds and how big
+// it is. Save keeps the changes, Cancel or Escape drops them.
+static void draw_stamp_properties(Tools& tools)
+{
+    if (tools.open_stamp_properties)
+    {
+        ImGui::OpenPopup(STAMP_PROPERTIES_TITLE);
+        tools.open_stamp_properties = false;
+    }
+    if (!ImGui::BeginPopupModal(STAMP_PROPERTIES_TITLE, nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        return;
+    }
+    int index = tools.properties_index;
+    if (index < 0 || index >= (int)tools.stamps.size())
+    {
+        tools.properties_index = -1;
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    Stamp& stamp = tools.stamps[(size_t)index];
+
+    if (ImGui::IsWindowAppearing())
+    {
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::InputText("Name", tools.properties_name, sizeof(tools.properties_name));
+    std::string hint = "Optional: uses \"" + tools.settings.author + "\" from Settings";
+    ImGui::InputTextWithHint("Author", hint.c_str(), tools.properties_author,
+                             sizeof(tools.properties_author));
+    ImGui::SetItemTooltip("Written as the author of every copy placed from now on, e.g. the "
+                          "person whose signature\nthis is. Copies already placed keep theirs.");
+
+    ImGui::TextDisabled("Holds: %s", stamp_contents(stamp).c_str());
+    if (tools.font_loaded)
+    {
+        double width = 0.0;
+        double height = 0.0;
+        stamp_size(stamp, tools.settings, tools.font, width, height);
+        ImGui::TextDisabled("Size: %.0f x %.0f pt (%.0f x %.0f mm)", width, height,
+                            width / POINTS_PER_MM, height / POINTS_PER_MM);
+    }
+
+    // A name another stamp has would make two with one name.
+    int same = stamps_find(tools.stamps, tools.properties_name);
+    bool clash = same >= 0 && same != index;
+    bool ok = tools.properties_name[0] != '\0' && !clash;
+    if (clash)
+    {
+        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextLink),
+                           "Another stamp already has this name.");
+    }
+    ImGui::BeginDisabled(!ok);
+    bool save = ImGui::Button("Save");
+    ImGui::EndDisabled();
+    if (save)
+    {
+        if (stamp.author != tools.properties_author)
+        {
+            log_info("stamp \"%s\": author %s", tools.properties_name,
+                     tools.properties_author[0] != '\0' ? tools.properties_author
+                                                        : "from Settings");
+        }
+        stamp.name = tools.properties_name;
+        stamp.author = tools.properties_author;
+        tools.stamps_changed = true;
+        tools.properties_index = -1;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+        tools.properties_index = -1;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// What a stamp is made of, for its properties: "Text: APPROVED", "Ink", or a list of kinds.
+static std::string stamp_contents(const Stamp& stamp)
+{
+    if (stamp.markups.size() == 1 && stamp.markups[0].kind == MarkupKind::TEXT)
+    {
+        return "Text: " + stamp.markups[0].text;
+    }
+    std::string list;
+    for (const Markup& markup : stamp.markups)
+    {
+        const char* kind = "Text";
+        switch (markup.kind)
+        {
+            case MarkupKind::TEXT:
+                kind = "Text";
+                break;
+
+            case MarkupKind::INK:
+                kind = "Ink";
+                break;
+
+            case MarkupKind::LINE:
+                kind = "Line";
+                break;
+
+            case MarkupKind::SNAPSHOT:
+                kind = "Snapshot";
+                break;
+        }
+        list += list.empty() ? kind : std::string(", ") + kind;
+    }
+    return list.empty() ? "nothing" : list;
 }
 
 // The "New signature" dialog: the pad, a name, and Save as a stamp.

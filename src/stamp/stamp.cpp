@@ -65,6 +65,7 @@ bool stamps_from_ini(const IniFile& file, std::vector<Stamp>& stamps)
         {
             Stamp stamp;
             stamp.name = ini_get(file, index, "name", "Stamp");
+            stamp.author = ini_get(file, index, "author", "");
             stamps.push_back(stamp);
             continue;
         }
@@ -136,6 +137,10 @@ void stamps_to_ini(const std::vector<Stamp>& stamps, IniFile& file)
     {
         int section = ini_add_section(file, STAMP_SECTION);
         ini_add(file, section, "name", stamp.name);
+        if (!stamp.author.empty())
+        {
+            ini_add(file, section, "author", stamp.author);
+        }
         for (const Markup& markup : stamp.markups)
         {
             int item = ini_add_section(file, MARKUP_SECTION);
@@ -249,7 +254,13 @@ size_t stamps_put(std::vector<Stamp>& stamps, const Stamp& stamp)
     int index = stamps_find(stamps, stamp.name);
     if (index >= 0)
     {
+        // New content; the stamp's own author stays unless the new one has one.
+        std::string author = stamps[(size_t)index].author;
         stamps[(size_t)index] = stamp;
+        if (stamp.author.empty())
+        {
+            stamps[(size_t)index].author = author;
+        }
         return (size_t)index;
     }
     stamps.push_back(stamp);
@@ -278,7 +289,7 @@ void stamp_place(const Stamp& stamp, const Settings& settings, time_t when, size
         markup.snapshot_file.clear(); // a placed copy isn't the stamp's file
         markup.page_index = page_index;
         markup.subject = stamp.name;
-        markup.author = settings.author;
+        markup.author = stamp.author.empty() ? settings.author : stamp.author;
         markup.created = when;
         markup.modified = when;
         if (markup.kind == MarkupKind::TEXT)
@@ -361,6 +372,20 @@ bool stamp_from_strokes(const std::string& name, const std::vector<std::vector<P
     markup.y = 0.0;
     stamp.markups.push_back(markup);
     return true;
+}
+
+void stamp_size(const Stamp& stamp, const Settings& settings, const PdfFont& font, double& width,
+                double& height)
+{
+    std::vector<Markup> placed;
+    stamp_place(stamp, settings, time(nullptr), 0, 0.0, 0.0, font, placed);
+    double min_x = 0.0;
+    double min_y = 0.0;
+    double max_x = 0.0;
+    double max_y = 0.0;
+    group_bounds(placed, min_x, min_y, max_x, max_y);
+    width = max_x - min_x;
+    height = max_y - min_y;
 }
 
 void stamp_draw(const Stamp& stamp, const Settings& settings, PdfFont& font,

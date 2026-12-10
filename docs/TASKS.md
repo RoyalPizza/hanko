@@ -261,6 +261,16 @@ end to end) and a soak mode.
       saves (what changed, bytes appended), blank pages, stamps placed, tabs closed,
       settings and stamps saved, exit, and a crash line (exception code, offset in the exe).
       Fixed on the way: the typing font was loaded again on every theme change.
+- [x] Add Blank Page check on 166 public PDFs + 19 built trees (agent): all real files pass.
+      Fixed what it found in broken trees: counts are now set along the path the tree was read
+      by (page ancestors recorded), each node's /Count = the pages under it (not old + added),
+      so wrong or missing /Parent or /Count, or a root whose /Parent is the catalog, no longer
+      put counts in the wrong place; /UserUnit is copied; files whose page tree was only
+      partly read (too deep, a node seen twice) are refused for adding pages.
+- [x] Stamp Properties (right click a stamp): name, an optional Author (empty: Settings'),
+      what it holds, its size. A stamp's author is written into each copy placed from it;
+      replacing a stamp keeps it. CLAUDE.md's rule now allows this (owner, 2026-12-09):
+      the author of a placed markup is still never edited. `--test-stamp-properties n`
 - [ ] Owner: try the themes on real files
 
 ## Notes
@@ -521,3 +531,7 @@ Things learned while doing the tasks above.
 - Type names must be unique across all of src/, not only file names: two structs with the
   same name in different .cpp files are one type to the linker (ODR), and their implicit
   constructors get merged.
+- Author (/T): ISO 32000-1 §12.5.6.2 "shall identify the user who added the annotation". The
+  work sample (Bluebeam) has one author (the work login id) on every markup, both people's.
+  Hanko defaults to the Windows user name; a stamp's own author covers a second signer on the
+  same computer.

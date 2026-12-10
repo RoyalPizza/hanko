@@ -1887,6 +1887,7 @@ static bool save_file_dialog(std::string& path)
 // [--test-tab-list] [--test-hand x y grab] [--test-date-ghost x y] [--test-colors]
 // [--test-typing x y text] [--test-stamp-dialog name]
 // [--test-escape] [--test-frames n] [--test-add-page n] [--test-drag x0 y0 x1 y1]
+// [--test-stamp-properties n]
 // [--screenshot out.bmp]. All but the file are for checking the GUI without a
 // person.
 static void read_command_line()
@@ -2071,6 +2072,14 @@ static void read_command_line()
         if (argument == "--test-escape")
         {
             gui.test_escape = true;
+            continue;
+        }
+        if (argument == "--test-stamp-properties" && values_follow(arguments, count, i, 1))
+        {
+            std::string number;
+            utf8_from_wide(arguments[i + 1], number);
+            tools_stamp_properties(gui.tools, atoi(number.c_str()) - 1);
+            i++;
             continue;
         }
         if (argument == "--test-colors")

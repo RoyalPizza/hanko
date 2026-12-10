@@ -37,11 +37,10 @@ static bool load_object_at_offset(PdfDocument& document, int number, const PdfXr
 static bool load_compressed_object(PdfDocument& document, int number, const PdfXrefEntry& entry,
                                    PdfObject& out);
 static const std::vector<uint8_t>* load_object_stream(PdfDocument& document, int stream_number);
-static void collect_pages(PdfDocument& document, const PdfObject& node, int node_number,
-                          int node_generation, PageInheritance inherited, int depth,
-                          std::vector<uint8_t>& visited);
+static void collect_pages(PdfDocument& document, const PdfObject& node, PageInheritance inherited,
+                          int depth, std::vector<uint8_t>& visited, std::vector<PdfNode>& path);
 static void add_page(PdfDocument& document, int number, int generation, const PdfObject& node,
-                     const PageInheritance& inherited, int parent_number, int parent_generation);
+                     const PageInheritance& inherited, const std::vector<PdfNode>& path);
 static bool read_box(PdfDocument& document, const PdfObject* object, std::array<double, 4>& box);
 static size_t find_keyword(const std::vector<uint8_t>& data, size_t start, const char* keyword);
 static bool matches_at(const std::vector<uint8_t>& data, size_t position, const char* keyword);
@@ -361,6 +360,7 @@ static bool load_structure(PdfDocument& document)
 {
     pdf_document_reset_cache(document);
     document.pages.clear();
+    document.page_tree_partial = false;
 
     if (pdf_dictionary_get(document.trailer, "Encrypt") != nullptr)
     {
@@ -391,11 +391,13 @@ static bool load_structure(PdfDocument& document)
         visited[(size_t)pages_reference->reference_number] = 1;
     }
 
-    bool root_is_object =
-        pages_reference != nullptr && pages_reference->type == PdfType::REFERENCE;
-    collect_pages(document, *pages, root_is_object ? pages_reference->reference_number : 0,
-                  root_is_object ? pages_reference->reference_generation : 0, PageInheritance{}, 0,
-                  visited);
+    std::vector<PdfNode> path;
+    if (pages_reference != nullptr && pages_reference->type == PdfType::REFERENCE)
+    {
+        path.push_back({ .number = pages_reference->reference_number,
+                         .generation = pages_reference->reference_generation });
+    }
+    collect_pages(document, *pages, PageInheritance{}, 0, visited, path);
     if (document.pages.empty())
     {
         log_warning("the document has no pages");
@@ -548,13 +550,14 @@ static const std::vector<uint8_t>* load_object_stream(PdfDocument& document, int
     return &document.object_streams[stream_number];
 }
 
-static void collect_pages(PdfDocument& document, const PdfObject& node, int node_number,
-                          int node_generation, PageInheritance inherited, int depth,
-                          std::vector<uint8_t>& visited)
+// path: the nodes from the root down to node (node last), for each page's ancestors.
+static void collect_pages(PdfDocument& document, const PdfObject& node, PageInheritance inherited,
+                          int depth, std::vector<uint8_t>& visited, std::vector<PdfNode>& path)
 {
     if (depth > MAX_PAGE_DEPTH)
     {
         log_warning("page tree is too deep; ignoring the rest");
+        document.page_tree_partial = true;
         return;
     }
 
@@ -594,6 +597,7 @@ static void collect_pages(PdfDocument& document, const PdfObject& node, int node
         if (visited[(size_t)kid.reference_number] != 0)
         {
             log_warning("page tree visits object %d twice; skipping it", kid.reference_number);
+            document.page_tree_partial = true;
             continue;
         }
         visited[(size_t)kid.reference_number] = 1;
@@ -609,25 +613,32 @@ static void collect_pages(PdfDocument& document, const PdfObject& node, int node
                              pdf_dictionary_get(*child, "Kids") != nullptr);
         if (is_tree_node)
         {
-            collect_pages(document, *child, kid.reference_number, kid.reference_generation,
-                          inherited, depth + 1, visited);
+            path.push_back(
+                { .number = kid.reference_number, .generation = kid.reference_generation });
+            collect_pages(document, *child, inherited, depth + 1, visited, path);
+            path.pop_back();
         }
         else
         {
             add_page(document, kid.reference_number, kid.reference_generation, *child, inherited,
-                     node_number, node_generation);
+                     path);
         }
     }
 }
 
 static void add_page(PdfDocument& document, int number, int generation, const PdfObject& node,
-                     const PageInheritance& inherited, int parent_number, int parent_generation)
+                     const PageInheritance& inherited, const std::vector<PdfNode>& path)
 {
     PdfPage page;
     page.number = number;
     page.generation = generation;
-    page.parent_number = parent_number;
-    page.parent_generation = parent_generation;
+    page.ancestors = path;
+    double user_unit = 0.0;
+    if (pdf_get_number(pdf_resolve(document, pdf_dictionary_get(node, "UserUnit")), user_unit) &&
+        user_unit > 0.0)
+    {
+        page.user_unit = user_unit;
+    }
 
     const PdfObject* media_box = pdf_dictionary_get(node, "MediaBox");
     const PdfObject* crop_box = pdf_dictionary_get(node, "CropBox");

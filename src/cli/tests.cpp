@@ -168,6 +168,7 @@ static void test_markup_write(TestRun& run);
 static void test_lines_and_stamps(TestRun& run);
 static void test_signature_stamp(TestRun& run);
 static void test_insert_pages(TestRun& run);
+static void test_insert_pages_broken_tree(TestRun& run);
 static void test_markup_resize(TestRun& run);
 static void test_snapshots(TestRun& run);
 static void test_images(TestRun& run);
@@ -1055,6 +1056,34 @@ static void test_signature_stamp(TestRun& run)
               stamps_find(list, "Missing") == -1,
           "stamps: same name replaces in place, new name goes last");
 
+    // A stamp's own author: kept in the stamps file, used when placing, kept when replaced.
+    Stamp signed_stamp = stamp;
+    signed_stamp.name = "Theirs";
+    signed_stamp.author = "Other Person";
+    std::vector<Stamp> signed_list = { signed_stamp };
+    IniFile author_file;
+    stamps_to_ini(signed_list, author_file);
+    IniFile author_reread;
+    ini_parse(ini_format(author_file), author_reread);
+    std::vector<Stamp> author_back;
+    stamps_from_ini(author_reread, author_back);
+    Settings author_settings;
+    author_settings.author = "Me";
+    std::vector<Markup> by_them;
+    std::vector<Markup> by_me;
+    PdfFont no_font;
+    stamp_place(author_back.empty() ? signed_stamp : author_back[0], author_settings, 0, 0, 50.0,
+                50.0, no_font, by_them);
+    stamp_place(stamp, author_settings, 0, 0, 50.0, 50.0, no_font, by_me);
+    Stamp new_content = stamp;
+    new_content.name = "Theirs";
+    stamps_put(signed_list, new_content);
+    check(run,
+          author_back.size() == 1 && author_back[0].author == "Other Person" && !by_them.empty() &&
+              by_them[0].author == "Other Person" && !by_me.empty() && by_me[0].author == "Me" &&
+              signed_list[0].author == "Other Person",
+          "stamps: a stamp's own author is saved, placed, and kept when replaced");
+
     IniFile written;
     stamps_to_ini({ stamp }, written);
     IniFile reread;
@@ -1114,8 +1143,11 @@ static void test_insert_pages(TestRun& run)
     {
         return;
     }
-    check(run, document.pages[0].parent_number == 3 && document.pages[2].parent_number == 2,
-          "insert pages: pages know their parent node");
+    check(run,
+          document.pages[0].ancestors.size() == 2 && document.pages[0].ancestors[1].number == 3 &&
+              document.pages[2].ancestors.size() == 1 &&
+              document.pages[2].ancestors[0].number == 2,
+          "insert pages: pages know the nodes above them");
 
     check(run, pdf_pages_insert_blank(document, 3) == -1, "insert pages: no page 4 to follow");
     int first = pdf_pages_insert_blank(document, 0);
@@ -1171,6 +1203,53 @@ static void test_insert_pages(TestRun& run)
           owner != nullptr && owner->type == PdfType::REFERENCE &&
               owner->reference_number == pages[1].number,
           "insert pages: a markup on the new page belongs to it");
+
+    test_insert_pages_broken_tree(run);
+}
+
+// A damaged page tree: the root says the catalog is its parent, the inner node has no /Count
+// and its /Parent points at a stray /Pages object, and a page has a /UserUnit. Counts must be
+// right along the tree as read, the stray node and the catalog untouched.
+static void test_insert_pages_broken_tree(TestRun& run)
+{
+    TestPdf pdf;
+    pdf_begin(pdf);
+    pdf_add_object(pdf, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    pdf_add_object(pdf, 2, "<< /Type /Pages /Parent 1 0 R /Kids [3 0 R] /Count 3 >>");
+    pdf_add_object(pdf, 3, "<< /Type /Pages /Parent 7 0 R /Kids [4 0 R 5 0 R 6 0 R] >>");
+    pdf_add_object(pdf, 4, "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 100] /UserUnit 2 >>");
+    pdf_add_object(pdf, 5, "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 100] >>");
+    pdf_add_object(pdf, 6, "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 100] >>");
+    pdf_add_object(pdf, 7, "<< /Type /Pages /Kids [] /Count 9 >>");
+    finish_test_pdf(pdf);
+    PdfDocument document;
+    document.data = to_bytes(pdf.text);
+    check(run, pdf_document_load(document) && document.pages.size() == 3,
+          "broken tree: three pages load");
+    if (document.pages.size() != 3)
+    {
+        return;
+    }
+    pdf_pages_insert_blank(document, 0);
+    std::vector<uint8_t> out;
+    check(run, markup_write(document, {}, {}, time(nullptr), out), "broken tree: written");
+
+    PdfDocument written;
+    written.data = out;
+    check(run, pdf_document_load(written) && written.pages.size() == 4,
+          "broken tree: four pages in the result");
+    int64_t root = 0;
+    int64_t inner = 0;
+    int64_t stray = 0;
+    pdf_get_int(pdf_dictionary_get(*pdf_document_get(written, 2), "Count"), root);
+    pdf_get_int(pdf_dictionary_get(*pdf_document_get(written, 3), "Count"), inner);
+    pdf_get_int(pdf_dictionary_get(*pdf_document_get(written, 7), "Count"), stray);
+    check(run, root == 4 && inner == 4 && stray == 9,
+          "broken tree: counts along the tree as read, the stray node untouched");
+    check(run, pdf_dictionary_get(*pdf_document_get(written, 1), "Count") == nullptr,
+          "broken tree: the catalog gets no /Count");
+    check(run, written.pages.size() == 4 && written.pages[1].user_unit == 2.0,
+          "broken tree: the new page keeps its neighbour's /UserUnit");
 }
 
 // Pixels in the rectangle that aren't white.

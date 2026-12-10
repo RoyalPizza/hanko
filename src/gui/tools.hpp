@@ -78,6 +78,12 @@ struct Tools
     int delete_index = -1;       // stamp waiting for "Delete?" to be answered
     char rename_buffer[MAX_STAMP_NAME] = {};
 
+    // The stamp Properties window: the stamp being edited (-1: closed), its name and author.
+    int properties_index = -1;
+    bool open_stamp_properties = false;
+    char properties_name[MAX_STAMP_NAME] = {};
+    char properties_author[MAX_STAMP_NAME] = {};
+
     // The Properties window: one for the app, showing the active tab's selection.
     bool show_properties = false;
     bool open_properties = false;  // open it next to the selection once the page is laid out
@@ -123,6 +129,9 @@ void tools_draw_stamps_panel(Tools& tools, ID3D11Device* device, double dpi_scal
 
 // Settings, the name question for "Save as stamp" and the signature pad. Call once per frame.
 void tools_draw_dialogs(Tools& tools);
+
+// Opens the Properties window for the stamp at index: its name and its own author.
+void tools_stamp_properties(Tools& tools, int index);
 
 // True if the stamps panel is folded to a strip.
 bool tools_stamps_panel_collapsed(const Tools& tools);
